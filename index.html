@@ -7,6 +7,8 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/encoding-japanese/2.0.0/encoding.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <style>
   :root{
     --blue:#2b6cb0; --blue-l:#d5e5f5; --blue-xl:#f4f8fc;
@@ -121,6 +123,14 @@
   .badge.ng{background:#fbdada; color:#8c2020;}
   tbody tr.grp td{border-top:2px solid #8aa9c8;}
   .print-head{display:none;}
+  .viewrow{display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:4px 0 10px; font-size:13px;}
+  .viewrow select{padding:5px 8px; border:1px solid var(--line); border-radius:6px; font-size:13px; background:#fff;}
+  .ordtbl td.num,.ordtbl th.num{text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap;}
+  .ordtbl td{white-space:nowrap;} .ordtbl td.addr{white-space:normal; min-width:180px;}
+  .ordtbl tr.hl td{background:#fff3cd;}
+  .splitbox{margin-top:16px; padding-top:14px; border-top:1px dashed #d5d5d5;}
+  .splitbox table{font-size:12px;} .splitbox td input{width:100%; font-size:12px; padding:3px 5px; border:1px solid var(--line); border-radius:5px;}
+  .splitbox tr.mix td{background:#fff3cd;}
   @media print{
     body{background:#fff; font-size:11px;}
     .noprint{display:none !important;}
@@ -144,6 +154,7 @@
     td.tel-none,td.tel-fill,td.tel-man{background:#fff !important;}
     tr.picked td{background:#fff !important;}
     tr.unpicked{display:none;}
+    .ordtbl tr.hl td{background:#fff3cd !important; -webkit-print-color-adjust:exact; print-color-adjust:exact;}
     @page{size:A4; margin:10mm;}
   }
 </style>
@@ -231,6 +242,14 @@
         <div class="fmtnote" id="fmtNote"></div>
         <div class="fmtwarn" id="fmtWarn" style="display:none;"></div>
       </div>
+
+      <div class="splitbox" id="splitBox" style="display:none;">
+        <div class="fmttitle">納品書PDFを商品・サイズ別に分ける（Amazon納品書PDF）</div>
+        <div class="fmtnote">SKUのサイズ（M・Lなど）ごとに初期設定しています。1本入と2本セットは同じグループです。グループ名を書き換えると、そのままファイル名になり、このブラウザに記憶されます。同じ名前にしたSKUは1つのPDFにまとまります。1件の注文に別グループの商品が入っている納品書は「同梱」に分けます。</div>
+        <table style="margin-top:8px;"><thead><tr><th>SKU</th><th>グループ（ファイル名）</th><th class="c">件数</th></tr></thead><tbody id="skuGrpBody"></tbody></table>
+        <table style="margin-top:10px;"><thead><tr><th>ファイル</th><th>入るSKU</th><th class="c">ページ</th><th class="c">梱包数</th><th class="c"></th></tr></thead><tbody id="splitBody"></tbody></table>
+        <div class="btns" style="margin-top:10px;"><button class="act" id="zipBtn">全部まとめて保存（ZIP）</button><span class="fmtnote" id="splitMsg"></span></div>
+      </div>
     </div>
   </div>
 
@@ -241,9 +260,14 @@
         <h1 style="font-size:16px;margin:0;">発送リスト（未発送）</h1>
       </div>
       <div class="meta" id="meta"></div>
+      <div class="viewrow noprint"><label>一覧の形式
+        <select id="viewMode">
+          <option value="dest">発送先ごと（宛名・電話・梱包数）</option>
+          <option value="order">注文ごと（注文日・注文番号・都道府県・小計）</option>
+        </select></label></div>
       <h2 class="sec">■ 商品別 集計</h2>
       <div id="summary"></div>
-      <h2 class="sec">■ 発送先一覧</h2>
+      <h2 class="sec" id="listTitle">■ 発送先一覧</h2>
       <div id="listTable"></div>
     </div>
   </div>
@@ -284,6 +308,15 @@ const SKU_SHORT = {
   'mimiuru_FBM-0':'みみうる 耳洗浄',
   'dryshampoo_FBM':'ドライシャンプー',
   'PB-RIU-FBM-001-L1-eight':'姿勢サポーター',
+  // Amazon（Mag Night / IKUSA）
+  'sesuji-M1-magnight':'背筋サポーター M',
+  'sesuji-M2-magnight':'背筋サポーター M 2本',
+  'sesuji-L1-magnight':'背筋サポーター L',
+  'sesuji-L2-magnight':'背筋サポーター L 2本',
+  'toilettesuri_fbm-magnight':'トイレ手すり 置き型',
+  'tsue_fbm-magnight':'4点杖 LEDライト付き',
+  'ketsuro-1P_fbm_ikusa':'結露防止スプレー 100ml',
+  'cafein-white-1P_fbm':'カフェインサプリ',
 };
 
 // pdf.js のワーカー設定
@@ -419,7 +452,10 @@ async function handleFiles(fileList){
       const buf = await file.arrayBuffer();
       let rows;
       if(/\.pdf$/i.test(file.name)){
+        const pdfBytes = new Uint8Array(buf).slice();   // 分割保存用に元のPDFを残す（pdf.jsに渡すと中身が消えるため先に複製）
         rows = await parsePDF(buf);
+        filesData.push({name:file.name, rows, pdf:pdfBytes});
+        continue;
       }else if(/\.(csv|tsv|txt)$/i.test(file.name)){
         const text = new TextDecoder('utf-8').decode(new Uint8Array(buf));
         const aoa = parseCSV(text, detectDelimiter(text));
@@ -467,8 +503,8 @@ async function parsePDF(buf){
       .map(y=>map[y].sort((a,b)=>a.x-b.x).map(i=>i.s).join(''))
       .map(s=>normalizeJp(s).replace(/　/g,' ').replace(/\s+/g,' ').trim())
       .filter(s=>s);
-    const rec=parseAmazonPage(lines);
-    if(rec) rows.push(rec);
+    const recs=parseAmazonPage(lines);
+    if(recs) recs.forEach(rec=>{ rec.page=p-1; rows.push(rec); });
   }
   return rows;
 }
@@ -522,35 +558,49 @@ function parseAmazonPage(lines){
   const buyerName = bm ? bm[1].trim() : '';
   const name = pickName(shipName, buyerName);
   const addr=addrParts.join('');
-  const skm=text.match(/SKU[:：]\s*([A-Za-z0-9][A-Za-z0-9\-_.]*)/);
-  const sku=skm ? skm[1] : '';
+  // 注文日・都道府県
+  const dm = text.match(/注文日[:：]\s*(\d{4})年(\d{1,2})月(\d{1,2})日/);
+  const orderDate = dm ? `${dm[1]}/${dm[2].padStart(2,'0')}/${dm[3].padStart(2,'0')}` : '';
 
-  // 商品名と数量：「数量 商品の詳細」行の下から、金額行を除いて明細をつなぐ
-  let pnm = '', qty = '';
+  // 商品明細：1件の注文に複数の商品があることがあるので、SKUごとに1行にする
+  const items = [];
   const hdrIdx = lines.findIndex(l=>/^数量\s+商品の詳細/.test(l));
   if(hdrIdx >= 0){
-    const parts = [];
+    let cur = null;
     for(let i=hdrIdx+1; i<lines.length; i++){
       const l = lines[i];
-      if(/^(SKU|ASIN|コンディション|注文商品ID|総計|獲得ポイント|付与された|商品をお買い上げ)/.test(l)) break;
-      if(/^(商品の小計|商品別の合計|消費税を含む|ト$)/.test(l)) continue;
-      let t = l.replace(/[¥￥][\d,]+/g,'').trim();
-      if(!parts.length){
-        const m = t.match(/^(\d{1,3})\s+(.*)$/);
-        if(m){ qty = m[1]; t = m[2].trim(); }
+      if(/^(総計|獲得ポイント|商品をお買い上げ)/.test(l)) break;
+      const st = l.match(/^(\d{1,3})\s+(.*)$/);
+      if(st && (!cur || cur.sku)){
+        const pm = l.match(/[¥￥]([\d,]+)/);
+        cur = {qty:st[1], parts:[], sku:'', price: pm ? parseInt(pm[1].replace(/,/g,''),10) : null};
+        const t = st[2].replace(/[¥￥][\d,]+.*$/,'').trim();
+        if(t) cur.parts.push(t);
+        items.push(cur); continue;
       }
-      if(t) parts.push(t);
+      if(!cur) continue;
+      const sm = l.match(/^SKU[:：]\s*([A-Za-z0-9][A-Za-z0-9\-_.]*)/);
+      if(sm){ if(!cur.sku) cur.sku = sm[1]; continue; }
+      if(cur.sku) continue;   // SKUより後（ASIN・注文商品IDなど）は読まない
+      if(/^(ASIN|コンディション|注文商品ID|付与された|商品の小計|商品別の合計|消費税を含む|ン?ト$)/.test(l)) continue;
+      const t = l.replace(/[¥￥][\d,]+/g,'').trim();
+      if(t) cur.parts.push(t);
     }
-    pnm = parts.join('');
   }
-  if(!qty){ const qm = text.match(/(\d+)\s*【/); qty = qm ? qm[1] : '1'; }
-  if(!pnm) pnm = (lines.find(l=>l.includes('【')) || '')
-                  .replace(/^\d+\s+/,'').replace(/[¥￥][\d,]+.*$/,'').trim();
+  if(!items.length){
+    // 明細が読めないときは従来どおり先頭のSKUと商品名だけ拾う
+    const skm=text.match(/SKU[:：]\s*([A-Za-z0-9][A-Za-z0-9\-_.]*)/);
+    const qm = text.match(/(\d+)\s*【/);
+    items.push({sku: skm ? skm[1] : '', qty: qm ? qm[1] : '1', price:null,
+      parts:[(lines.find(l=>l.includes('【')) || '').replace(/^\d+\s+/,'').replace(/[¥￥][\d,]+.*$/,'').trim()]});
+  }
 
   if(!order && !zip && !name) return null;
   const sp = splitJpAddress(addr);
-  return {order, name, zip, addr, addr1:sp.addr1, addr2:sp.addr2, addr3:sp.addr3,
-          tel:'', sku, fullname:pnm, variation:'', qty, weight:'', source:'Amazon'};
+  const pf = addr.match(/^(東京都|北海道|(?:京都|大阪)府|.{2,3}県)/);
+  return items.map(it=>({order, name, zip, addr, addr1:sp.addr1, addr2:sp.addr2, addr3:sp.addr3,
+          tel:'', sku:it.sku, fullname:it.parts.join(''), variation:'', qty:it.qty||'1', weight:'', source:'Amazon',
+          orderDate, pref: pf ? pf[1] : '', price: it.price, multi: items.length>1}));
 }
 
 // ===== PDFの文字化け対策 =====
@@ -975,7 +1025,8 @@ function render(){
     });
   });
   th+='</tbody></table>';
-  $('listTable').innerHTML=th;
+  $('listTable').innerHTML = ($('viewMode').value==='order') ? orderTableHTML(recs) : th;
+  $('listTitle').textContent = ($('viewMode').value==='order') ? '■ 注文一覧' : '■ 発送先一覧';
 
   $('listTable').querySelectorAll('.namebox').forEach(box=>{
     box.addEventListener('change', e=>{
@@ -1055,6 +1106,7 @@ function render(){
     + `　（読込ファイル: ${filesData.map(f=>f.name).join(', ')}）`;
 
   updateCounts();
+  renderSplit();
   $('emptyMsg').style.display='none';
   $('output').style.display='block';
   $('printBtn').disabled=false;
@@ -1143,6 +1195,8 @@ function contentName(r){
 const SKU_CONTENT = {
   'PB-KRS-003-2P-FBM-0':'超強力消臭スプレー',
   'PB-KRS-003-3P-FBM-0':'超強力消臭スプレー',
+  'sesuji-M2-magnight':'背筋サポーター M',
+  'sesuji-L2-magnight':'背筋サポーター L',
 };
 
 // ===== 梱包数（入り数 × 注文数量） =====
@@ -1167,6 +1221,10 @@ function packInfo(r){
   const sku = String(r.sku||'');
   let m = sku.match(/[-_](\d{1,2})\s*P(?:[-_]|$)/i);
   if(m) return {size: parseInt(m[1],10), from: 'sku'};
+
+  // ②' SKU名のサイズ記号の後ろの数字（「sesuji-L2-…」＝Lサイズ2本セット）。「L1」は1本
+  m = sku.match(/[-_](?:XS|S|M|L|LL|XL|XXL|2L|3L|4L)(\d)(?=[-_]|$)/i);
+  if(m && parseInt(m[1],10)>1) return {size: parseInt(m[1],10), from: 'sku'};
 
   // ③ 商品名の「300ml×2」のように、単位の直後に続く×数字だけを拾う（推定）
   //    【】（）内の宣伝文句は先に除外する
@@ -1697,6 +1755,7 @@ function renderFileList(){
     ? `<span class="f tel">☎️ 電話番号ソース: ${esc(phoneSrc.name)} <small>(${phoneSrc.count}件 / ${esc(phoneSrc.col)})</small>`+
       `<button data-ps="1" title="解除">×</button></span>`
     : '';
+  if(typeof renderSplit==='function') renderSplit();
   if(!filesData.length && !tpl && !ps){ el.innerHTML=''; return; }
   el.innerHTML = tpl + ps + filesData.map((f,i)=>
     `<span class="f">📄 ${esc(f.name)} <small>(${f.rows.length}件)</small> <button data-i="${i}" title="削除">×</button></span>`
@@ -1710,6 +1769,127 @@ function renderFileList(){
 }
 
 function esc(s){ return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+/* ===== 注文ごとの一覧（注文日・注文番号・都道府県・小計） ===== */
+function prefOf(r){
+  if(r.pref) return r.pref;
+  const m = String(r.addr||'').match(/^(東京都|北海道|(?:京都|大阪)府|.{2,3}県)/);
+  return m ? m[1] : '';
+}
+function orderTableHTML(recs){
+  // 1注文の行数と、数量2以上・複数商品の注文（黄色で目立たせる）
+  const byOrder = {};
+  recs.forEach(r=>{ (byOrder[r.order]=byOrder[r.order]||[]).push(r); });
+  let no = 0, last = null;
+  let h = '<table class="ordtbl"><thead><tr><th class="num">No</th><th>注文日</th><th>注文番号</th><th>お届け先氏名</th>'+
+          '<th>郵便番号</th><th>都道府県</th><th>住所</th><th>商品</th><th>SKU</th><th class="num">数量</th><th class="num">小計</th></tr></thead><tbody>';
+  recs.forEach(r=>{
+    const first = r.order !== last; if(first){ no++; last = r.order; }
+    const grp = byOrder[r.order];
+    const hl = grp.length>1 || grp.some(x=>(parseInt(x.qty)||1)>1);
+    const pref = prefOf(r);
+    const addr = pref && String(r.addr||'').startsWith(pref) ? r.addr.slice(pref.length) : (r.addr||'');
+    const qn = parseInt(r.qty)||1;
+    const sub = (r.price!=null && r.price!=='') ? '¥'+(r.price*qn).toLocaleString('ja-JP') : '';
+    h += `<tr class="${hl?'hl':''}">`+
+      `<td class="num">${first?no:''}</td><td>${first?esc(r.orderDate||''):''}</td><td>${first?esc(r.order):''}</td>`+
+      `<td>${first?esc(r.name||''):''}</td><td>${first?esc(fmtZipHyphen(r.zip||'')):''}</td><td>${first?esc(pref):''}</td>`+
+      `<td class="addr">${first?esc(addr):''}</td><td>${esc(r.product||'')}</td><td>${esc(r.sku||'')}</td>`+
+      `<td class="num">${esc(r.qty)}</td><td class="num">${sub}</td></tr>`;
+  });
+  return h+'</tbody></table><div class="fmtnote">黄色の行は、数量が2以上か、1件に複数の商品が入っている注文です。</div>';
+}
+$('viewMode').addEventListener('change', ()=>{ if(filesData.length) render(); });
+
+/* ===== 納品書PDFを商品・サイズ別に分ける ===== */
+const GRP_STORE = 'shiplist:pdfGroups';
+let grpNames = {};
+try{ grpNames = JSON.parse(localStorage.getItem(GRP_STORE)||'{}') || {}; }catch(e){ grpNames = {}; }
+const SIZE_RX = /^(.*?)[-_](XS|S|M|L|LL|XL|XXL|2L|3L|4L)(\d)?(?=[-_]|$)/i;
+function skuSizeInfo(sku){ const m = String(sku||'').match(SIZE_RX); return m ? {base:m[1], size:m[2].toUpperCase(), pack:+(m[3]||1)} : null; }
+function defGroupName(sku){
+  const si = skuSizeInfo(sku);
+  if(!si) return SKU_SHORT[sku] || sku || '商品不明';
+  // 短縮名からサイズ・セット表記を外した名前（「背筋サポーター L 2本」→「背筋サポーター」）
+  const label = SKU_SHORT[sku] ? SKU_SHORT[sku].replace(/\s*(?:XS|S|M|L|LL|XL|XXL|2L|3L|4L)(?:\s.*)?$/,'').trim() || si.base : si.base;
+  return `${label}_${si.size}サイズ`;
+}
+function groupNameOf(sku){ return (grpNames[sku] || defGroupName(sku)).trim() || sku; }
+// ページ単位（1ページ＝1注文）の一覧
+function pdfPages(){
+  const pages = [];
+  filesData.forEach((f,fi)=>{
+    if(!f.pdf) return;
+    const pm = new Map();
+    f.rows.forEach(r=>{ if(r.page==null) return; if(!pm.has(r.page)) pm.set(r.page, []); pm.get(r.page).push(r); });
+    [...pm.keys()].sort((a,b)=>a-b).forEach(pg=>pages.push({fi, page:pg, items:pm.get(pg)}));
+  });
+  return pages;
+}
+function splitGroups(){
+  const MIX = '同梱（複数グループ）', g = new Map();
+  pdfPages().forEach(pg=>{
+    const names = [...new Set(pg.items.map(r=>groupNameOf(r.sku)))];
+    const key = names.length===1 ? names[0] : MIX;
+    if(!g.has(key)) g.set(key, {name:key, skus:new Set(), pages:[], pack:0});
+    const e = g.get(key); e.pages.push(pg);
+    pg.items.forEach(r=>{ if(r.sku) e.skus.add(r.sku); e.pack += (parseInt(r.qty)||1) * packSize(r); });
+  });
+  return [...g.values()].sort((a,b)=>(a.name===MIX)-(b.name===MIX) || a.name.localeCompare(b.name,'ja'));
+}
+function renderSplit(){
+  const pages = pdfPages();
+  $('splitBox').style.display = pages.length ? '' : 'none';
+  if(!pages.length) return;
+  const cnt = {};
+  pages.forEach(pg=>pg.items.forEach(r=>{ cnt[r.sku] = (cnt[r.sku]||0) + 1; }));
+  $('skuGrpBody').innerHTML = Object.keys(cnt).sort().map(sku=>
+    `<tr><td>${esc(sku||'（SKUなし）')}</td><td><input data-sku="${esc(sku)}" value="${esc(groupNameOf(sku))}"></td><td class="c">${cnt[sku]}</td></tr>`).join('');
+  $('splitBody').innerHTML = splitGroups().map((g,i)=>
+    `<tr class="${g.name.startsWith('同梱')?'mix':''}"><td>${esc(g.name)}.pdf</td><td>${[...g.skus].map(esc).join('<br>')}</td>`+
+    `<td class="c">${g.pages.length}</td><td class="c">${g.pack}</td><td class="c"><button class="mini" data-grp="${i}">保存</button></td></tr>`).join('');
+}
+async function groupPdfBytes(g){
+  // 同じ元ファイルの連続ページは1回でコピーする（フォントを重複させずファイルを小さく保つ）
+  const out = await PDFLib.PDFDocument.create(), runs = [], cache = new Map();
+  g.pages.forEach(pg=>{ const r = runs[runs.length-1]; if(r && r.fi===pg.fi) r.idx.push(pg.page); else runs.push({fi:pg.fi, idx:[pg.page]}); });
+  for(const r of runs){
+    let src = cache.get(r.fi);
+    if(!src){ src = await PDFLib.PDFDocument.load(filesData[r.fi].pdf); cache.set(r.fi, src); }
+    (await out.copyPages(src, r.idx)).forEach(p=>out.addPage(p));
+  }
+  return out.save();
+}
+function saveBlob(blob, name){
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href), 10000);
+}
+const safeFile = s => String(s).replace(/[\\/:*?"<>|]/g,'_');
+$('skuGrpBody').addEventListener('change', e=>{
+  const sku = e.target.dataset.sku; if(sku==null) return;
+  const v = e.target.value.trim();
+  if(v && v!==defGroupName(sku)) grpNames[sku] = v; else delete grpNames[sku];
+  try{ localStorage.setItem(GRP_STORE, JSON.stringify(grpNames)); }catch(err){}
+  renderSplit();
+});
+$('splitBody').addEventListener('click', async e=>{
+  const b = e.target.closest('button[data-grp]'); if(!b) return;
+  const g = splitGroups()[+b.dataset.grp]; if(!g) return;
+  b.disabled = true; $('splitMsg').textContent = 'PDFを作っています…';
+  try{ saveBlob(new Blob([await groupPdfBytes(g)], {type:'application/pdf'}), safeFile(g.name)+'_'+stamp()+'.pdf'); $('splitMsg').textContent = ''; }
+  catch(err){ $('splitMsg').textContent = 'PDFを作れませんでした：'+err.message; }
+  b.disabled = false;
+});
+$('zipBtn').addEventListener('click', async ()=>{
+  const b = $('zipBtn'); b.disabled = true; $('splitMsg').textContent = 'ZIPを作っています…';
+  try{
+    const zip = new JSZip();
+    for(const g of splitGroups()) zip.file(safeFile(g.name)+'.pdf', await groupPdfBytes(g));
+    saveBlob(await zip.generateAsync({type:'blob'}), '納品書_グループ別_'+stamp()+'.zip');
+    $('splitMsg').textContent = '';
+  }catch(err){ $('splitMsg').textContent = 'ZIPを作れませんでした：'+err.message; }
+  b.disabled = false;
+});
 </script>
 </body>
 </html>
