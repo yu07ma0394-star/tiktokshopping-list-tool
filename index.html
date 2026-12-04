@@ -284,11 +284,11 @@
             <label>請求先顧客コード<input id="ymBill" inputmode="numeric" placeholder="半角数字10〜12桁（必須）"></label>
             <label>請求先分類コード<input id="ymBillCls" inputmode="numeric" placeholder="空欄または3桁"></label>
             <label>運賃管理番号<input id="ymFare" inputmode="numeric" placeholder="2桁（例 01・必須）"></label>
-            <label>ご依頼主名<input id="ymFromName" placeholder="例 Raffinato（必須）"></label>
+            <label>ご依頼主名<input id="ymFromName" value="発送担当者" placeholder="例 Raffinato（必須）"></label>
             <label>ご依頼主電話番号<input id="ymFromTel" placeholder="例 06-0000-0000（必須）"></label>
-            <label>ご依頼主郵便番号<input id="ymFromZip" placeholder="例 530-0047（必須）"></label>
-            <label>ご依頼主住所<input id="ymFromAddr" placeholder="都道府県から（必須）"></label>
-            <label>ご依頼主建物名<input id="ymFromBldg" placeholder="任意"></label>
+            <label>ご依頼主郵便番号<input id="ymFromZip" value="542-0081" placeholder="例 530-0047（必須）"></label>
+            <label>ご依頼主住所<input id="ymFromAddr" value="大阪府大阪市中央区南船場１丁目５－２１" placeholder="都道府県から（必須）"></label>
+            <label>ご依頼主建物名<input id="ymFromBldg" value="大日南船場ビル６階" placeholder="任意"></label>
           </div>
         </div>
         <div class="fmtnote" id="fmtNote"></div>
@@ -1595,7 +1595,7 @@ function ymCut(s, w){
 }
 function ymLoad(){
   let v={}; try{ v = JSON.parse(localStorage.getItem(YM_STORE)||'{}') || {}; }catch(e){}
-  YM_FIELDS.forEach(id=>{ if($(id) && v[id]!=null) $(id).value = v[id]; });
+  YM_FIELDS.forEach(id=>{ if($(id) && v[id]!=null && v[id]!=='') $(id).value = v[id]; });
   if($('ymDate') && !$('ymDate').value){
     const d=new Date(), p=n=>String(n).padStart(2,'0');
     $('ymDate').value = `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;
