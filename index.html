@@ -902,6 +902,97 @@ function parseSheet(aoa){
   return out;
 }
 
+// 在庫管理システム（完成品マスタ）から書き出した SKU → 商品名（2026-12-04）。原価などは含めない
+const SKU_MASTER = [
+['1Y-P7Q0-98UA','レインポップ（レッド/オレンジ/ピンク）'],['G2-K2JF-QBA5','レインポップ（ホワイト/ブラック/レッド）'],['MR-6A2M-ZE58','レインポップ（パープル/ブルー/ラベンダー）'],
+['5I-DCG1-96A6','レインポップ（ピンク/イエロー/ミント）'],['L6-6N7Q-1D48','レインポップ（ライム/アクア/イエロー）'],['AZ-4CSB-QJFZ','レインポップ（ミッキー レッド）'],
+['B0-2WQI-UT1K','レインポップ（ミッキー ブラック）'],['6G-8X5V-9WD3','レインポップ（ミッキー イエロー）'],['69-41LC-M76S','レインポップ（オレンジ3個セット）'],
+['V8-LK53-9STU','レインポップ（ブラック3個セット）'],['SQ-6CCK-YCMF','レインポップ（ピンク3個セット）'],['1R-1W2H-KCYH','レインポップ（ライム3個セット）'],
+['DV-OP0A-97I0','レインポップ（イエロー3個セット）'],['12-4L0Q-Y0VK','レインポップ（ミント3個セット）'],['OK-1J1Y-J1GT','レインポップ（アクア3個セット）'],
+['Y3-0LGL-6A15','レインポップ（レッド3個セット）'],['FS-IRIW-PLHL','レインポップ（ブルー3個セット）'],['W6-7HZI-92IZ','レインポップ（ラベンダー3個セット）'],
+['0F-LA23-YJ4O','レインポップ（パープル3個セット）'],['Q5-AW6T-5SVQ','レインポップ（ホワイト3個セット）'],
+['slim_pink_FBA','レインポップslim（ピンク3個セット）'],['IA-H5FP-9JEZ','レインポップslim（ネイビー3個セット）'],['slim_brown_FBA','レインポップslim（ブラウン3個セット）'],['OI-FXX7-W7AI','レインポップslim（パープル3個セット）'],
+['miky-yel-bla-red_fba','リフレクター（ミルキー/イエロー/ブラック/レッド）'],['ora-lim-aqu_fba','リフレクター（オレンジ/ライム/アクア）'],['whi-pin-lav_fba','リフレクター（ホワイト/ピンク/ラベンダー）'],
+['red-yel-blu_fba','リフレクター（レッド/イエロー/ブルー）'],['bla-blu-aqu_fba','リフレクター（ブラック/ブルー/アクア）'],['min-lav-yel_fba','リフレクター（ミント/ラベンダー/イエロー）'],
+['hutatsuorisaihu_suigyu','財布 水牛'],['KJ-ZCSR-VVQP','財布 水牛'],['IQ-B6XU-F4GI','財布（キャメル×キャメル）'],['L1-U3XR-MN4Z','財布（グリーン×ブラック）'],['5Z-1TVJ-ZUZN','財布（ブラック×レッド）'],
+['wt302BKCA','財布（ブラック×キャメル）'],['wt302BKBK','財布（ブラック×ブラック）'],['0I-FZFQ-SMFV','財布（ブラック×ブラウン）'],['CB-9DC5-S0SW','財布（グリーン×キャメル）'],
+['XC-DW6G-2I2C','財布（ブルー×ブルー）'],['ZR-D5UQ-UO2Q','財布（ブラック×ブルー）'],['Z0-OU1H-AXMW','財布（ブラウン×ブラウン）'],['X5-LGHZ-3WSV','財布（ワイン×ワイン）'],
+['QF-3LBL-ILXK','財布（グリーン×グリーン）'],['black-greige_fba','財布（ブラック×グレージュ）'],['black-wine_fba','財布（ブラック×ワイン）'],['black-green_fba','財布（ブラック×グリーン）'],
+['mitsuori-black_fba','三つ折り財布 ブラック'],['mitsuori-greige_fba','三つ折り財布 チャコールグレー'],['mitsuori-navy_fba','三つ折り財布 ネイビー'],['mitsuori-camel_fba','三つ折り財布 ブラウン'],['mitsuori-green_fba','三つ折り財布 グリーン'],
+['PM-CKYW-0XWV','縦型ショルダーバッグ'],['18-7MDL-Z9GM','横型ショルダーバッグ'],['JM-WQO0-GTWM','ボディバッグ'],['Q4-FDEZ-356H','ビジネスバッグ 角型'],['bijikado_fba','ビジネスバッグ 角型'],['bijimaru_fba','ビジネスバッグ 丸型'],
+['NM-A85W-RZIC','メガネ拭き 10個'],['0P-6KYE-JPOH','メガネ拭き 5個'],['Y0-AOES-2ESL','メガネ拭き 3個'],['VX-QF36-AS3T','メガネ拭き 2個'],['GC-X0WW-7CDP','メガネ拭き 1個'],
+['belt-black_fba','ゴルフベルト ブラック'],['belt-blown_fba','ゴルフベルト ブラウン'],['L2-EP7L-6158','ベルト 大きいサイズ ブラウン'],['1E-5QSP-ML6B','ベルト 大きいサイズ ブラック'],
+['OB-O793-CMM1','背筋サポーター フリーサイズ'],
+['sesuji_1L_fba-karada','背筋サポーター L'],['sesuji_2L_fba-karada','背筋サポーター L 2個'],['sesuji_3L_fba-karada','背筋サポーター L 3個'],
+['sesuji_1M_fba-karada','背筋サポーター M'],['sesuji_2M_fba-karada','背筋サポーター M 2個'],['sesuji_3M_fba-karada','背筋サポーター M 3個'],
+['tsue_fba-karada','杖'],['toilettesuri_fba-karada','トイレ手すり'],['yokusitsutesuri_fba-karada','浴室手すり'],['wood-stepper_fba-karada','木製ステッパー'],['sand-stepper_fba-karada','サンドステッパー'],
+['G9-81BM-MTWY','炭酸シャンプー'],['FD-KFQS-O5ZH','肉球ケアバーム'],['PB-HUG-001','イヤークリーナー'],['PB-HUG-FBA-001','涙やけクリーナー'],
+['shitsuke_fba','しつけスプレー'],['shitsuke_fba_02','しつけスプレー 2本'],['shitsuke_fba-03','しつけスプレー 3本'],
+['grooming_fba','グルーミングスプレー'],['grooming_fbm','グルーミングスプレー'],['toilet_fba','トイレ学習スプレー'],['shampoo_fba','ペットシャンプー'],['pet-shoushuu_fba','ペット用消臭スプレー'],
+// HugPet の新ショップ用SKU（マスタの名前が長いので短い名前を足す）
+['namidayake_fba','涙やけクリーナー'],['ear-cleaner_fba','イヤークリーナー'],['ekitai-shampoo_fba','ペットシャンプー'],
+['01_eragusan_fba','エラグ酸 1袋'],['02_eragusan_fba','エラグ酸 2袋'],['03_eragusan_fba','エラグ酸 3袋'],
+['01_cafein_FBA','カフェイン 1袋'],['02_cafein_fba','カフェイン 2袋'],['03_cafein_fba','カフェイン 3袋'],
+['cafein-white-1P_fba','カフェイン白 1袋'],['cafein-white-2P_fba','カフェイン白 2袋'],['cafein-white-3P_fba','カフェイン白 3袋'],
+['01-akebi-fba','アケビ 1袋'],['02-akebi-fba','アケビ 2袋'],['03-akebi_fba','アケビ 3袋'],
+['01_vitaminD_fba','ビタミンD 1袋'],['02-vitaminD-fba','ビタミンD 2袋'],['03_vitaminD_fba','ビタミンD 3袋'],
+['ninkatu_fba','妊活 1袋'],['ninkatu_fba_02','妊活 2袋'],['ninkatu_fba_03','妊活 3袋'],
+['01_magnesium_fba','マグネシウム 1袋'],['02-magnesium-fba','マグネシウム 2袋'],['03-magnesium-fba','マグネシウム 3袋'],
+['01_glutathione_fba','グルタチオン 1袋'],['02-glutathione-fba','グルタチオン 2袋'],['03-glutathione-fba','グルタチオン 3袋'],
+['nattou-1P_fba','納豆キナーゼ 1袋'],['nattou-2P_fba','納豆キナーゼ 2袋'],['nattou-3P_fba','納豆キナーゼ 3袋'],
+['suiso-1P_fba','水素サプリ 1袋'],['suiso-2P_fba','水素サプリ 2袋'],['suiso-3P_fba','水素サプリ 3袋'],
+['broccoli-1P_fba','ブロッコリー 1袋'],['broccoli-2P_fba','ブロッコリー 2袋'],['broccoli-3P_fba','ブロッコリー 3袋'],
+['nokogiriyashi-1P_fba','ノコギリヤシ 1袋'],['nokogiriyashi-2P_fba','ノコギリヤシ 2袋'],['nokogiriyashi-3P_fba','ノコギリヤシ 3袋'],
+['maka-1P_fba','マカ 1袋'],['maka-2P_fba','マカ 2袋'],['maka-3P_fba','マカ 3袋'],
+['ketsuro-1P_fba_kurashi','結露防止スプレー'],['ketsuro-2P_fba_kurashi','結露防止スプレー 2本'],['ketsuro-3P_fba_kurashi','結露防止スプレー 3本'],['ketsuro-fba','結露防止スプレー'],
+['kahunn_fba_kurashi','花粉防止スプレー'],['nuigurumi_fba_kurashi','ぬいぐるみスプレー'],
+['dash-1P_fba_kurashi','DASH'],['dash-2P_fba_kurashi','DASH 2本'],['dash-3P_fba_kurashi','DASH 3本'],
+['normal-okiyome_fba_kurashi','お清めスプレー'],['kinnunn-okiyome_fba_kurashi','お清めスプレー 金運'],['midorikiri-okiyome_fba_kurashi','お清めスプレー 縁切り'],['rennai-okiyome_fba_kurashi','お清めスプレー 恋愛'],
+['PB-KUR-FBA-003','盛り塩'],['ET-45KZ-J4VN','お清め＆盛り塩'],
+['normal-kyouryoku-1P_fba_kurashi','超強力消臭スプレー'],['normal-kyouryoku-2P_fba_kurashi','超強力消臭スプレー 2本'],['normal-kyouryoku-3P_fba_kurashi','超強力消臭スプレー 3本'],
+['premium-kyouryoku-1P_fba_kurashi','プレミアム超強力消臭 500ml'],['premium-kyouryoku-2P_fba_kurashi','プレミアム超強力消臭 500ml 2本'],['premium-kyouryoku-3P_fba_kurashi','プレミアム超強力消臭 500ml 3本'],
+['kaigo-kyouryoku-1P_fba_kurashi','介護・トイレ用消臭スプレー'],['kaigo-kyouryoku-2P_fba_kurashi','介護・トイレ用消臭スプレー 2本'],['kaigo-kyouryoku-3P_fba_kurashi','介護・トイレ用消臭スプレー 3本'],
+['kuruma-kyouryoku-1P_fba_kurashi','車・タバコ用消臭スプレー'],['kuruma-kyouryoku-2P_fba_kurashi','車・タバコ用消臭スプレー 2本'],['kuruma-kyouryoku-3P_fba_kurashi','車・タバコ用消臭スプレー 3本'],
+['pet-kyouryoku-1P_fba_kurashi','ペット用超強力消臭スプレー'],['pet-kyouryoku-2P_fba_kurashi','ペット用超強力消臭スプレー 2本'],['pet-kyouryoku-3P_fba_kurashi','ペット用超強力消臭スプレー 3本'],
+['kutu-kyouryoku-1P_fba_kurashi','靴 消臭スプレー'],['kutu-kyouryoku-2P_fba_kurashi','靴 消臭スプレー 2本'],['kutu-kyouryoku-3P_fba_kurashi','靴 消臭スプレー 3本'],
+['kurumakyara-kyouryoku-1P_fba_kurashi','車・タバコ用消臭（キャラ）'],['kurumakyara-kyouryoku-2P_fba_kurashi','車・タバコ用消臭（キャラ）2本'],['kurumakyara-kyouryoku-3P_fba_kurashi','車・タバコ用消臭（キャラ）3本'],
+['kaigokyara-kyouryoku-1P_fba_kurashi','介護用消臭（キャラ）'],['kaigokyara-kyouryoku-2P_fba_kurashi','介護用消臭（キャラ）2本'],['kaigokyara-kyouryoku-3P_fba_kurashi','介護用消臭（キャラ）3本'],
+['Kabitori-1P_fba_kurashi','カビ取りスプレー'],['Kabitori-2P_fba_kurashi','カビ取りスプレー 2本'],['Kabitori-3P_fba_kurashi','カビ取りスプレー 3本'],
+['kareishuu-kyouryoku-1P_fba_kurashi','加齢臭 消臭スプレー'],['kareishuu-kyouryoku-2P_fba_kurashi','加齢臭 消臭スプレー 2本'],['kareishuu-kyouryoku-3P_fba_kurashi','加齢臭 消臭スプレー 3本'],
+['wig_fba-carefit','ウィッグスプレー'],['PB-KRS-FBA-0022','ウィッグスプレー'],['mimiuru_fba-carefit','みみうる'],['mimiuru_fbm','みみうる'],['dryshampoo_fba-carefit','ドライシャンプー'],
+['murasaki_fba-carefit2','紫歯磨き'],['murasaki_fbm','紫歯磨き'],
+// eight の別名SKU
+['PB-KRS-005-1P-FBA','DASH'],['PB-KRS-005-2P-FBA','DASH 2本'],['PB-KRS-005-3P-FBA','DASH 3本'],
+['kutsu-kyouryoku-1P_fba','靴 消臭スプレー'],['kutsu-kyouryoku-2P_fba','靴 消臭スプレー 2本'],['kutsu-kyouryoku-3P_fba','靴 消臭スプレー 3本'],
+['PB-MAG-FBA-001','マグナイト'],['biyakueki_fba','媚薬液'],['biyakucream_fba','媚薬クリーム'],['biyakulotion_fba','Pure Lotion'],['atsusiru_fba','熟汁'],
+];
+// SKUからショップ名の末尾・fba/fbm を外した「本体」の形にする（並び順は問わない）
+function skuCore(sku){
+  let s = String(sku||'').toLowerCase().trim();
+  s = s.replace(/[-_](kurashi|ikusa|riumo|hugpet|carefit|karada|magnight|eight)\d*$/,'');
+  const t = s.split(/[-_\s]+/).filter(x=>x && x!=='fba' && x!=='fbm');
+  return t.sort().join(' ');
+}
+const SKU_MASTER_EXACT = {}, SKU_MASTER_CORE = {};
+SKU_MASTER.forEach(([k,v])=>{
+  SKU_MASTER_EXACT[k.toLowerCase()] = v;
+  const c = skuCore(k); if(c && !(c in SKU_MASTER_CORE)) SKU_MASTER_CORE[c] = v;
+});
+// 在庫管理システムの名前を推定する。見つからなければ ''
+function masterName(sku){
+  if(!sku) return '';
+  const lo = String(sku).toLowerCase().trim();
+  if(SKU_MASTER_EXACT[lo]) return SKU_MASTER_EXACT[lo];
+  const c = skuCore(sku);
+  if(SKU_MASTER_CORE[c]) return SKU_MASTER_CORE[c];
+  // 「1P」「01」が付いているだけの違いは同じ商品とみなす
+  const c1 = c.split(' ').filter(x=>!/^(1p|01|1)$/.test(x)).join(' ');
+  if(c1 && SKU_MASTER_CORE[c1]) return SKU_MASTER_CORE[c1];
+  for(const k in SKU_MASTER_CORE){
+    if(k.split(' ').filter(x=>!/^(1p|01|1)$/.test(x)).join(' ') === c1) return SKU_MASTER_CORE[k];
+  }
+  return '';
+}
 // 一覧で書き換えた商品名（SKUごと。このブラウザに記憶）
 const SHORT_STORE = 'shiplist:shortNames';
 let shortUser = {};
@@ -926,9 +1017,9 @@ function autoShort(name){
   return out;
 }
 function shortName(r){
-  // 手で書き換えた名前 → 登録済みSKUの短縮名 → 商品名を自動で縮めたもの
+  // 手で書き換えた名前 → 登録済みSKUの短縮名 → 在庫管理システムの名前（SKUから推定） → 商品名を自動で縮めたもの
   if(shortUser[shortKey(r)]) return shortUser[shortKey(r)];
-  let base = SKU_SHORT[r.sku] || autoShort(r.fullname);
+  let base = SKU_SHORT[r.sku] || masterName(r.sku) || autoShort(r.fullname);
   const v = r.variation;
   if(v && v!=='デフォルト') base += ' ['+v+']';
   return base;
@@ -2044,7 +2135,7 @@ function prodSummaryHTML(recs){
   let tq = 0, ta = 0, anyPrice = false;
   order.forEach(k=>{ const d = m[k]; tq += d.qty; ta += d.amt; anyPrice = anyPrice || d.priced;
     const r = d.r, sk = shortKey(r);
-    const auto = SKU_SHORT[r.sku] || autoShort(r.fullname);
+    const auto = SKU_SHORT[r.sku] || masterName(r.sku) || autoShort(r.fullname);
     const full = r.fullname && r.fullname !== d.prod ? ` title="${esc(r.fullname)}"` : '';
     h += `<tr><td class="sn"${full}><input type="text" class="snbox" data-key="${esc(sk)}" data-auto="${esc(auto)}" value="${esc(d.prod)}">`+
          `<span class="snprint">${esc(d.prod)}</span></td><td>${esc(d.sku)}</td><td class="num">${d.orders.size}</td><td class="num">${d.qty}</td><td class="num">${yen(d.amt,d.priced)}</td></tr>`; });
