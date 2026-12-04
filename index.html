@@ -133,6 +133,12 @@
   .ordtbl td.num,.ordtbl th.num{text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap;}
   .ordtbl td,.ordtbl th{white-space:nowrap;} .ordtbl td.addr{white-space:normal; min-width:180px;}
   .ordtbl tr.hl td{background:#fff3cd;}
+  .ordtbl tr.unpicked td{color:#aaa; background:#f6f6f6;}
+  .ordtbl tr.secrow td{background:#e8eef5; font-weight:bold; font-size:13px; border-top:2px solid #8aa9c8; padding:6px 8px;}
+  .ordtbl tr.secrow td span{font-weight:normal; color:#555; margin-left:12px; font-size:12px;}
+  .prodtbl td.sn{min-width:220px;}
+  .prodtbl td.sn input{width:100%; font-size:12px; padding:3px 5px; border:1px solid var(--line); border-radius:5px; background:#fff;}
+  .prodtbl td.sn .snprint{display:none;}
   /* 注文者・注文商品一覧（納品書PDFから作る一覧表の体裁） */
   .ordhead{display:none;}
   body.ordview .ordhead{display:block; margin:2px 0 10px;}
@@ -172,6 +178,10 @@
     td.tel-none,td.tel-fill,td.tel-man{background:#fff !important;}
     tr.picked td{background:#fff !important;}
     tr.unpicked{display:none;}
+    .ordtbl td.chk, .ordtbl th.chkh{display:none;}
+    .prodtbl td.sn input{display:none;} .prodtbl td.sn .snprint{display:inline;}
+    .ordtbl tr.secrow{break-after:avoid; page-break-after:avoid;}
+    .ordtbl tr.secrow td{background:#e8eef5 !important; -webkit-print-color-adjust:exact; print-color-adjust:exact;}
     .ordtbl tr.hl td{background:#fff3cd !important; -webkit-print-color-adjust:exact; print-color-adjust:exact;}
     @page{size:A4; margin:10mm;}
     /* 注文者・注文商品一覧は横向き・ページ番号つき */
@@ -272,7 +282,7 @@
           <button class="act" id="fmtBtn" disabled>📄 送り状FMT作成（CSV）</button>
         </div>
         <div class="bulkrow">
-          <span class="bulklabel">チェックした宛先だけ出力します（宛名・電話番号は一覧で直接修正できます）：</span>
+          <span class="bulklabel">チェックした宛先だけ出力します（電話番号は一覧で直接入力できます）：</span>
           <button class="mini" data-bulk="all">全選択</button>
           <button class="mini" data-bulk="none">全解除</button>
           <button class="mini" data-bulk="invert">選択を反転</button>
@@ -313,11 +323,14 @@
       </div>
       <div class="ordhead" id="ordHead"></div>
       <div class="meta" id="meta"></div>
-      <div class="viewrow noprint"><label>一覧の形式
-        <select id="viewMode">
-          <option value="order">注文者・注文商品一覧（注文日・注文番号・住所・小計）</option>
-          <option value="dest">発送先ごと（宛名・電話・梱包数・出力する宛先の選択）</option>
-        </select></label></div>
+      <div class="viewrow noprint">
+        <label>商品で絞る <select id="fltProd"><option value="">すべての商品</option></select></label>
+        <label>検索 <input type="search" id="fltText" placeholder="氏名・注文番号・住所" style="width:180px;"></label>
+        <button class="mini" id="pickVisOn">表示中を全部チェック</button>
+        <button class="mini" id="pickVisOff">表示中を全部外す</button>
+        <span class="fmtnote" id="fltInfo"></span>
+      </div>
+      <div class="fmtnote noprint" style="margin:-4px 0 8px;">チェックした注文だけが印刷・送り状CSVに出ます。商品名は下の集計表の「商品」欄で短く書き換えられます（このブラウザに記憶）。</div>
       <h2 class="sec" id="sumTitle">■ 商品別 集計</h2>
       <div id="summary"></div>
       <h2 class="sec" id="listTitle">■ 発送先一覧</h2>
@@ -889,9 +902,33 @@ function parseSheet(aoa){
   return out;
 }
 
+// 一覧で書き換えた商品名（SKUごと。このブラウザに記憶）
+const SHORT_STORE = 'shiplist:shortNames';
+let shortUser = {};
+try{ shortUser = JSON.parse(localStorage.getItem(SHORT_STORE)||'{}') || {}; }catch(e){ shortUser = {}; }
+function shortKey(r){ return r.sku || r.fullname || ''; }
+// 長い商品名を自動で縮める：【…】などの宣伝文句を外し（「2本セット」のような入り数は残す）、
+// 先頭から18文字くらいまでの語だけにする
+function autoShort(name){
+  const src = String(name||'').trim();
+  const tags = [];
+  let t = src.replace(/【([^】]*)】|［([^］]*)］|\[([^\]]*)\]|《([^》]*)》|≪([^≫]*)≫/g, (m,...g)=>{
+    const v = g.slice(0,5).find(x=>x!=null) || '';
+    if(/セット|\d+\s*(本|個|枚|入|袋|箱|P)|入り/i.test(v)) tags.push(v.trim());
+    return ' ';
+  }).replace(/[\s　]+/g,' ').trim();
+  if(!t) return src.length > 20 ? src.slice(0,20) + '…' : src;
+  const words = t.split(' ');
+  let out = words[0];
+  for(let i=1;i<words.length;i++){ if((out+' '+words[i]).length > 18) break; out += ' ' + words[i]; }
+  if(out.length > 20) out = out.slice(0,20) + '…';
+  tags.forEach(tg=>{ if(!out.includes(tg)) out += ' ' + tg; });
+  return out;
+}
 function shortName(r){
-  // 登録済みSKUは短縮名。未登録は商品名フルにフォールバック
-  let base = SKU_SHORT[r.sku] || r.fullname;
+  // 手で書き換えた名前 → 登録済みSKUの短縮名 → 商品名を自動で縮めたもの
+  if(shortUser[shortKey(r)]) return shortUser[shortKey(r)];
+  let base = SKU_SHORT[r.sku] || autoShort(r.fullname);
   const v = r.variation;
   if(v && v!=='デフォルト') base += ' ['+v+']';
   return base;
@@ -1003,157 +1040,19 @@ function render(){
   setsCount = recs.filter(r=>packCount(r) !== (parseInt(r.qty)||1)).length;
   guessCount = recs.filter(r=>!packManual[itemKey(r)] && packInfo(r).from==='name').length;
 
-  // summary
-  const summ = {};
-  recs.forEach(r=>{
-    const k=r.src+''+r.product;
-    if(!summ[k]) summ[k]={qty:0, pack:0};
-    summ[k].qty  += (parseInt(r.qty)||1);
-    summ[k].pack += packCount(r);
-  });
-  let sh='<table class="sumtbl"><thead><tr><th>ファイル</th><th>商品</th>'+
-         '<th class="c">注文数</th><th class="c">用意する数</th></tr></thead><tbody>';
-  Object.keys(summ).forEach(k=>{ const [src,prod]=k.split('');
-    const d=summ[k];
-    const mark = d.pack!==d.qty ? ' class="c pkdiff"' : ' class="c"';
-    sh+=`<tr><td>${esc(src)}</td><td>${esc(prod)}</td><td class="c">${d.qty}</td><td${mark}>${d.pack}</td></tr>`; });
-  sh+='</tbody></table>';
-  const ordView = $('viewMode').value==='order';
-  document.body.classList.toggle('ordview', ordView);
-  $('summary').innerHTML = ordView ? prodSummaryHTML(recs) : sh;
-  $('ordHead').innerHTML = ordView ? ordHeadHTML(recs) : '';
+  document.body.classList.add('ordview');
 
-  // 同一宛先でまとめる
+  // 同一宛先でまとめる（チェック・送り状CSVの単位）
   const groups=[]; const gmap={};
   recs.forEach(r=>{
     const key=groupKey(r);
     if(!(key in gmap)){ gmap[key]=groups.length; groups.push({key, name:r.name, zip:r.zip, addr:r.addr, items:[]}); }
     groups[gmap[key]].items.push(r);
   });
-  // 未設定の宛先は重量から自動判定
   groups.forEach(gp=>{ if(!(gp.key in pickMap)) pickMap[gp.key] = true; });
   currentGroups = groups;
 
-  let th='<table><thead><tr><th class="chkh"><input type="checkbox" id="chkAll"></th><th class="c">No</th>'+
-         '<th>宛名</th><th>〒・住所</th><th class="telh">電話番号</th><th class="wh">重量</th>'+
-         '<th class="c">元</th><th>注文ID</th><th>商品名</th><th class="c">注文数</th>'+
-         '<th class="pkh">梱包数</th><th class="trackh">追跡番号</th></tr></thead><tbody>';
-  groups.forEach((gp,gi)=>{
-    const n=gp.items.length;
-    const addr=(fmtZip(gp.zip,true)+' '+gp.addr).trim();
-    const on = pickMap[gp.key] !== false;
-    const w = groupWeight(gp.items);
-    const box = `<input type="checkbox" class="pickbox" data-key="${esc(gp.key)}"${on?' checked':''}>`+
-                `<span class="chkprint">${on?'✓':''}</span>`;
-    const nameCls = gp.items.some(r=>r.nameFrom==='manual') ? 'nm-man' : '';
-    const telSrc = gp.items.find(r=>fmtTel(r.tel));
-    const telVal = telSrc ? fmtTel(telSrc.tel) : '';
-    const telCls = !telVal ? 'tel-none' : (telSrc.telFrom==='report' ? 'tel-fill'
-                 : (telSrc.telFrom==='manual' ? 'tel-man' : ''));
-    gp.items.forEach((r,li)=>{
-      th+= (li===0 ? `<tr class="grp ${on?'picked':'unpicked'}">` : `<tr class="${on?'picked':'unpicked'}">`);
-      if(li===0){
-        th+=`<td class="chk" rowspan="${n}">${box}</td>`+
-            `<td class="c" rowspan="${n}">${gi+1}</td>`+
-            `<td class="nm ${nameCls}" rowspan="${n}">`+
-              `<input type="text" class="namebox" data-key="${esc(gp.key)}" value="${esc(gp.name)}">`+
-              `<span class="nmprint">${esc(gp.name)}</span></td>`+
-            `<td rowspan="${n}">${esc(addr)}</td>`+
-            `<td class="tel ${telCls}" rowspan="${n}">`+
-              `<input type="text" class="telbox" data-key="${esc(gp.key)}" value="${esc(telVal)}" placeholder="未取得">`+
-              `<span class="telprint">${esc(telVal)}</span></td>`+
-            `<td class="wt" rowspan="${n}">${w!=null ? w+'kg' : ''}</td>`;
-      }
-      const ps = packSize(r), pc = packCount(r), qn = parseInt(r.qty)||1;
-      const pkInfo = packInfo(r);
-      const pkCls = packManual[itemKey(r)] ? 'pk-man'
-                  : (ps>1 ? (pkInfo.from==='name' ? 'pk-guess' : 'pk-set') : '');
-      const pkHint = ps>1 ? `${ps}本入×${qn}${pkInfo.from==='name' ? '（推定）' : ''}` : '';
-      th+=`<td class="c src">${esc(SRC_LABEL[r.source]||r.source||'')}</td>`+
-          `<td class="ord">${esc(r.order)}</td><td>${esc(r.product)}</td><td class="c">${esc(r.qty)}</td>`+
-          `<td class="pk ${pkCls}">`+
-            `<input type="number" min="1" class="pkbox" data-key="${esc(itemKey(r))}" value="${pc}">`+
-            `<span class="pkprint">${pc}</span>`+
-            (pkHint ? `<small class="pkhint">${esc(pkHint)}</small>` : '')+
-          `</td>`;
-      if(li===0) th+=`<td class="track" rowspan="${n}"></td>`;
-      th+='</tr>';
-    });
-  });
-  th+='</tbody></table>';
-  $('listTable').innerHTML = ($('viewMode').value==='order') ? orderTableHTML(recs) : th;
-  $('listTitle').textContent = ($('viewMode').value==='order') ? '■ 注文一覧' : '■ 発送先一覧';
-
-  $('listTable').querySelectorAll('.namebox').forEach(box=>{
-    box.addEventListener('change', e=>{
-      const key = e.target.dataset.key, v = e.target.value.trim();
-      if(v) nameManual[key] = v; else delete nameManual[key];
-      // 再描画はイベント処理の後に回す（入力欄が消える瞬間のDOM衝突を避ける）
-      setTimeout(()=>{ render(); $('fmtWarn').style.display='none'; }, 0);
-    });
-  });
-
-  $('listTable').querySelectorAll('.pkbox').forEach(box=>{
-    box.addEventListener('change', e=>{
-      const key = e.target.dataset.key;
-      const v = parseInt(e.target.value,10);
-      const rec = currentRecs.find(r=>itemKey(r)===key);
-      const auto = rec ? (parseInt(rec.qty)||1) * packSize(rec) : 1;
-      if(v>0 && v!==auto) packManual[key] = String(v); else delete packManual[key];
-      e.target.value = v>0 ? v : auto;
-      setTimeout(()=>{ render(); $('fmtWarn').style.display='none'; }, 0);
-    });
-  });
-
-  $('listTable').querySelectorAll('.telbox').forEach(box=>{
-    box.addEventListener('change', e=>{
-      const key = e.target.dataset.key;
-      const v = e.target.value.trim();
-      if(v) telManual[key] = v; else delete telManual[key];
-      // 該当宛先のレコードにその場で反映（再描画しないので入力欄からフォーカスが飛ばない）
-      currentRecs.forEach(r=>{
-        if(groupKey(r)!==key) return;
-        if(v){ r.tel = v; r.telFrom='manual'; }
-        else if(r.telFrom==='manual'){ r.tel=''; r.telFrom=''; }
-      });
-      const cell = e.target.closest('td');
-      cell.className = 'tel ' + (v ? 'tel-man' : 'tel-none');
-      const sp = cell.querySelector('.telprint');
-      if(sp) sp.textContent = fmtTel(v);
-      e.target.value = fmtTel(v);
-      updateCounts();
-      $('fmtWarn').style.display='none';
-    });
-  });
-
-  $('listTable').querySelectorAll('.pickbox').forEach(box=>{
-    box.addEventListener('change', e=>{
-      const on = e.target.checked;
-      pickMap[e.target.dataset.key] = on;
-      // 見た目だけその場で更新（全再描画しないのでスクロール位置が動かない）
-      const cell = e.target.closest('td');
-      const span = cell.querySelector('.chkprint');
-      if(span) span.textContent = on ? '✓' : '';
-      const n = parseInt(cell.getAttribute('rowspan')) || 1;
-      let tr = cell.closest('tr');
-      for(let i=0;i<n && tr;i++){
-        tr.classList.toggle('picked', on);
-        tr.classList.toggle('unpicked', !on);
-        tr = tr.nextElementSibling;
-      }
-      syncChkAll();
-      updateCounts();
-      $('fmtWarn').style.display='none';
-    });
-  });
-  const all = $('chkAll');
-  if(all){
-    syncChkAll();
-    all.addEventListener('change', e=>{
-      currentGroups.forEach(gp=>{ pickMap[gp.key] = e.target.checked; });
-      render(); $('fmtWarn').style.display='none';
-    });
-  }
+  renderList();
 
   const today=new Date().toLocaleDateString('ja-JP');
   const totalPack = recs.reduce((s,r)=>s+packCount(r),0);
@@ -2007,14 +1906,6 @@ function prefOf(r){
   const m = String(r.addr||'').match(/^(東京都|北海道|(?:京都|大阪)府|.{2,3}県)/);
   return m ? m[1] : '';
 }
-// 一覧でいちばん多い商品（これ以外の商品は黄色で目立たせる）
-function mainProduct(recs){
-  const n = {};
-  recs.forEach(r=>{ const k = r.product||''; n[k] = (n[k]||0) + 1; });
-  const ks = Object.keys(n);
-  if(ks.length < 2) return null;
-  return ks.sort((a,b)=>n[b]-n[a])[0];
-}
 // SKUの末尾からショップ名を推定（全件が同じショップのときだけ見出しに出す）
 const SHOP_SUFFIX = [[/_ikusa$/i,'IKUSA'],[/[_-]riumo$/i,'Riumo'],[/[_-]hugpet$/i,'HugPet'],[/_kurashi\d*$/i,'暮らし工学Labo'],
   [/-carefit\d*$/i,'ケアフィット'],[/-karada$/i,'からだ'],[/-magnight$/i,'Mag Night'],[/-eight$/i,'eight']];
@@ -2026,25 +1917,123 @@ function shopName(recs){
   return ks.length && n[ks[0]] >= recs.length/2 ? ks[0] : '';
 }
 const SRC_DOC = {'Amazon':'Amazon 出荷用納品書PDF', 'TikTok':'TikTok Shop 注文一覧', 'Qoo10':'Qoo10 注文一覧'};
+const MULTI = '\u0002複数';
+// 注文ごとにまとめ、商品ごとの区分に分ける（1件に別の商品が2つ以上なら「複数商品」）
+function orderList(recs){
+  const orders = [], om = {};
+  recs.forEach(r=>{ if(!om[r.order]){ om[r.order] = {order:r.order, items:[]}; orders.push(om[r.order]); } om[r.order].items.push(r); });
+  orders.forEach(o=>{
+    const ps = [...new Set(o.items.map(r=>r.product||''))];
+    o.sec = ps.length > 1 ? MULTI : ps[0];
+    o.hl = ps.length > 1 || o.items.length > 1 || o.items.some(r=>(parseInt(r.qty)||1) > 1);
+    o.gk = groupKey(o.items[0]);
+  });
+  return orders;
+}
+function sectionOrder(orders){
+  const n = {};
+  orders.forEach(o=>{ n[o.sec] = (n[o.sec]||0) + 1; });
+  return Object.keys(n).sort((a,b)=> (a===MULTI) - (b===MULTI) || n[b]-n[a] || a.localeCompare(b,'ja'));
+}
+function secLabel(k){ return k===MULTI ? '複数商品の注文' : k; }
+function filterOrders(orders){
+  const f = $('fltProd').value, q = $('fltText').value.trim().toLowerCase();
+  return orders.filter(o=>{
+    if(f && o.sec !== f) return false;
+    if(q){
+      const r = o.items[0];
+      const hay = [r.name, r.order, r.zip, r.addr, ...o.items.map(x=>(x.product||'')+' '+(x.sku||''))].join(' ').toLowerCase();
+      if(!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+function visibleOrders(){ return filterOrders(orderList(currentRecs)); }
+
+// 一覧を描く（絞り込み・チェックの変更はここだけ描き直す）
+function renderList(){
+  const all = orderList(currentRecs);
+  const secs = sectionOrder(all);
+  const sel = $('fltProd'), cur = sel.value;
+  const cnt = {}; all.forEach(o=>{ cnt[o.sec] = (cnt[o.sec]||0) + 1; });
+  sel.innerHTML = '<option value="">すべての商品（' + all.length + '件）</option>' +
+    secs.map(k=>`<option value="${esc(k)}">${esc(secLabel(k))}（${cnt[k]}件）</option>`).join('');
+  sel.value = secs.includes(cur) ? cur : '';
+
+  const vis = filterOrders(all);
+  const on = vis.filter(o=>pickMap[o.gk] !== false);
+  const onRecs = on.flatMap(o=>o.items);
+  $('fltInfo').textContent = `表示 ${vis.length}件 ／ うちチェック ${on.length}件`;
+  $('ordHead').innerHTML = ordHeadHTML(onRecs);
+  $('summary').innerHTML = prodSummaryHTML(onRecs);
+  $('listTable').innerHTML = orderTableHTML(vis, sectionOrder(vis));
+  $('listTitle').textContent = '■ 注文一覧';
+
+  $('summary').querySelectorAll('.snbox').forEach(box=>{
+    box.addEventListener('change', e=>{
+      const k = e.target.dataset.key, v = e.target.value.trim();
+      if(v && v !== e.target.dataset.auto) shortUser[k] = v; else delete shortUser[k];
+      try{ localStorage.setItem(SHORT_STORE, JSON.stringify(shortUser)); }catch(_){}
+      setTimeout(()=>render(), 0);
+    });
+  });
+  $('listTable').querySelectorAll('.pickbox').forEach(box=>{
+    box.addEventListener('change', e=>{
+      pickMap[e.target.dataset.key] = e.target.checked;
+      renderListKeepScroll();
+    });
+  });
+  const ca = $('chkAll');
+  if(ca){
+    const n = vis.filter(o=>pickMap[o.gk] !== false).length;
+    ca.checked = vis.length > 0 && n === vis.length;
+    ca.indeterminate = n > 0 && n < vis.length;
+    ca.addEventListener('change', e=>setPickVisible(e.target.checked));
+  }
+  $('listTable').querySelectorAll('.telbox').forEach(box=>{
+    box.addEventListener('change', e=>{
+      const key = e.target.dataset.key, v = e.target.value.trim();
+      if(v) telManual[key] = v; else delete telManual[key];
+      currentRecs.forEach(r=>{
+        if(groupKey(r)!==key) return;
+        if(v){ r.tel = v; r.telFrom='manual'; }
+        else if(r.telFrom==='manual'){ r.tel=''; r.telFrom=''; }
+      });
+      renderListKeepScroll();
+    });
+  });
+  updateCounts();
+  $('fmtWarn').style.display='none';
+}
+function renderListKeepScroll(){ const y = window.scrollY; renderList(); window.scrollTo(0, y); }
+function setPickVisible(v){
+  visibleOrders().forEach(o=>{ pickMap[o.gk] = v; });
+  renderListKeepScroll();
+}
+$('fltProd').addEventListener('change', ()=>{ if(currentRecs.length) renderList(); });
+$('fltText').addEventListener('input', ()=>{ if(currentRecs.length) renderList(); });
+$('pickVisOn').addEventListener('click', ()=>{ if(currentRecs.length) setPickVisible(true); });
+$('pickVisOff').addEventListener('click', ()=>{ if(currentRecs.length) setPickVisible(false); });
+
 function ordHeadHTML(recs){
   const dates = recs.map(r=>r.orderDate).filter(Boolean).sort();
   const orders = new Set(recs.map(r=>r.order)).size;
-  const main = mainProduct(recs);
   const parts = [];
   if(dates.length) parts.push('注文日：' + (dates[0]===dates[dates.length-1] ? dates[0] : `${dates[0]}〜${dates[dates.length-1]}`));
   const bySrc = {};
   filesData.forEach(f=>{ const s = (f.rows[0]||{}).source || ''; bySrc[s] = (bySrc[s]||0) + 1; });
   const srcTxt = Object.keys(bySrc).map(s=>`${SRC_DOC[s]||s||'読込ファイル'} ${bySrc[s]}ファイル`).join('・');
   if(srcTxt) parts.push(srcTxt + 'より');
-  parts.push(`全${orders}件（黄色＝数量2以上${main ? '・' + esc(main) + '以外' : ''}）`);
-  const shop = shopName(recs);
+  const f = $('fltProd').value;
+  parts.push(`${f ? esc(secLabel(f)) + ' ' : ''}全${orders}件（黄色＝数量2以上・複数商品の注文）`);
+  const shop = shopName(currentRecs);
   return `<h1>${shop ? esc(shop) + ' ' : ''}注文者・注文商品一覧</h1><div class="ordsub">${parts.join('　／　')}</div>`;
 }
 function prodSummaryHTML(recs){
   const m = {}, order = [];
   recs.forEach(r=>{
     const k = (r.product||'') + '\u0001' + (r.sku||'');
-    if(!m[k]){ m[k] = {prod:r.product||'', sku:r.sku||'', orders:new Set(), qty:0, amt:0, priced:false}; order.push(k); }
+    if(!m[k]){ m[k] = {r, prod:r.product||'', sku:r.sku||'', orders:new Set(), qty:0, amt:0, priced:false}; order.push(k); }
     const qn = parseInt(r.qty)||1;
     m[k].orders.add(r.order); m[k].qty += qn;
     if(r.price!=null && r.price!==''){ m[k].amt += r.price*qn; m[k].priced = true; }
@@ -2054,36 +2043,52 @@ function prodSummaryHTML(recs){
   let h = '<table class="prodtbl"><thead><tr><th>商品</th><th>SKU</th><th class="num">注文件数</th><th class="num">数量合計</th><th class="num">金額合計</th></tr></thead><tbody>';
   let tq = 0, ta = 0, anyPrice = false;
   order.forEach(k=>{ const d = m[k]; tq += d.qty; ta += d.amt; anyPrice = anyPrice || d.priced;
-    h += `<tr><td>${esc(d.prod)}</td><td>${esc(d.sku)}</td><td class="num">${d.orders.size}</td><td class="num">${d.qty}</td><td class="num">${yen(d.amt,d.priced)}</td></tr>`; });
+    const r = d.r, sk = shortKey(r);
+    const auto = SKU_SHORT[r.sku] || autoShort(r.fullname);
+    const full = r.fullname && r.fullname !== d.prod ? ` title="${esc(r.fullname)}"` : '';
+    h += `<tr><td class="sn"${full}><input type="text" class="snbox" data-key="${esc(sk)}" data-auto="${esc(auto)}" value="${esc(d.prod)}">`+
+         `<span class="snprint">${esc(d.prod)}</span></td><td>${esc(d.sku)}</td><td class="num">${d.orders.size}</td><td class="num">${d.qty}</td><td class="num">${yen(d.amt,d.priced)}</td></tr>`; });
   const tOrders = new Set(recs.map(r=>r.order)).size;
   h += `<tr class="tot"><td>合計</td><td></td><td class="num">${tOrders}</td><td class="num">${tq}</td><td class="num">${yen(ta,anyPrice)}</td></tr>`;
   return h + '</tbody></table>';
 }
-function orderTableHTML(recs){
-  // 数量2以上・複数商品・いちばん多い商品以外の注文は黄色で目立たせる
-  const main = mainProduct(recs);
-  const byOrder = {};
-  recs.forEach(r=>{ (byOrder[r.order]=byOrder[r.order]||[]).push(r); });
-  let no = 0, last = null;
-  let h = '<table class="ordtbl"><thead><tr><th class="num">No</th><th>注文日</th><th>注文番号</th><th>お届け先氏名</th>'+
-          '<th>郵便番号</th><th>都道府県</th><th>住所</th><th>商品</th><th>SKU</th><th class="num">数量</th><th class="num">小計</th></tr></thead><tbody>';
-  recs.forEach(r=>{
-    const first = r.order !== last; if(first){ no++; last = r.order; }
-    const grp = byOrder[r.order];
-    const hl = grp.length>1 || grp.some(x=>(parseInt(x.qty)||1)>1 || (main && (x.product||'')!==main));
-    const pref = prefOf(r);
-    const addr = pref && String(r.addr||'').startsWith(pref) ? r.addr.slice(pref.length) : (r.addr||'');
-    const qn = parseInt(r.qty)||1;
-    const sub = (r.price!=null && r.price!=='') ? '¥'+(r.price*qn).toLocaleString('ja-JP') : '';
-    h += `<tr class="${hl?'hl':''}">`+
-      `<td class="num">${first?no:''}</td><td>${first?esc(r.orderDate||''):''}</td><td>${first?esc(r.order):''}</td>`+
-      `<td>${first?esc(r.name||''):''}</td><td>${first?esc(fmtZipHyphen(r.zip||'')):''}</td><td>${first?esc(pref):''}</td>`+
-      `<td class="addr">${first?esc(addr):''}</td><td>${esc(r.product||'')}</td><td>${esc(r.sku||'')}</td>`+
-      `<td class="num">${esc(r.qty)}</td><td class="num">${sub}</td></tr>`;
+function orderTableHTML(vis, secs){
+  const COLS = 13;
+  let no = 0;
+  let h = '<table class="ordtbl"><thead><tr><th class="chkh"><input type="checkbox" id="chkAll" title="表示中を全部チェック／外す"></th>'+
+          '<th class="num">No</th><th>注文日</th><th>注文番号</th><th>お届け先氏名</th>'+
+          '<th>郵便番号</th><th>都道府県</th><th>住所</th><th>商品</th><th>SKU</th><th class="num">数量</th><th class="num">小計</th>'+
+          '<th class="telh noprint">電話番号</th></tr></thead><tbody>';
+  if(!vis.length) h += `<tr><td colspan="${COLS}" class="c" style="color:#888;padding:14px;">条件に合う注文はありません</td></tr>`;
+  secs.forEach(sec=>{
+    const os = vis.filter(o=>o.sec===sec);
+    const pick = os.filter(o=>pickMap[o.gk] !== false);
+    const pq = pick.reduce((s,o)=>s+o.items.reduce((t,r)=>t+(parseInt(r.qty)||1),0),0);
+    h += `<tr class="secrow${pick.length?'':' unpicked'}"><td colspan="${COLS}">${esc(secLabel(sec))}<span>${pick.length}件・${pq}個</span></td></tr>`;
+    os.forEach(o=>{
+      const on = pickMap[o.gk] !== false;
+      if(on) no++;
+      o.items.forEach((r,li)=>{
+        const first = li===0;
+        const pref = prefOf(r);
+        const addr = pref && String(r.addr||'').startsWith(pref) ? r.addr.slice(pref.length) : (r.addr||'');
+        const qn = parseInt(r.qty)||1;
+        const sub = (r.price!=null && r.price!=='') ? '¥'+(r.price*qn).toLocaleString('ja-JP') : '';
+        const tel = fmtTel(r.tel);
+        h += `<tr class="${o.hl?'hl ':''}${on?'picked':'unpicked'}">`+
+          (first ? `<td class="chk" rowspan="${o.items.length}"><input type="checkbox" class="pickbox" data-key="${esc(o.gk)}"${on?' checked':''}></td>` : '')+
+          `<td class="num">${first&&on?no:''}</td><td>${first?esc(r.orderDate||''):''}</td><td>${first?esc(r.order):''}</td>`+
+          `<td>${first?esc(r.name||''):''}</td><td>${first?esc(fmtZipHyphen(r.zip||'')):''}</td><td>${first?esc(pref):''}</td>`+
+          `<td class="addr">${first?esc(addr):''}</td><td>${esc(r.product||'')}</td><td>${esc(r.sku||'')}</td>`+
+          `<td class="num">${esc(r.qty)}</td><td class="num">${sub}</td>`+
+          (first ? `<td class="tel noprint ${tel?(r.telFrom==='manual'?'tel-man':''):'tel-none'}" rowspan="${o.items.length}">`+
+                   `<input type="text" class="telbox" data-key="${esc(o.gk)}" value="${esc(tel)}" placeholder="未取得"></td>` : '')+
+          '</tr>';
+      });
+    });
   });
-  return h+`</tbody></table><div class="fmtnote">黄色の行は、数量が2以上${main ? '・' + esc(main) + '以外の商品' : ''}・1件に複数の商品が入っている注文です。</div>`;
+  return h+`</tbody></table><div class="fmtnote">黄色の行は、数量が2以上か、1件に複数の商品が入っている注文です（梱包を間違えやすいもの）。チェックを外した注文は灰色になり、印刷と送り状CSVから外れます。</div>`;
 }
-$('viewMode').addEventListener('change', ()=>{ if(filesData.length) render(); });
 
 /* ===== 納品書PDFを商品・サイズ別に分ける ===== */
 const GRP_STORE = 'shiplist:pdfGroups';
