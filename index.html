@@ -131,8 +131,21 @@
   .viewrow{display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:4px 0 10px; font-size:13px;}
   .viewrow select{padding:5px 8px; border:1px solid var(--line); border-radius:6px; font-size:13px; background:#fff;}
   .ordtbl td.num,.ordtbl th.num{text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap;}
-  .ordtbl td{white-space:nowrap;} .ordtbl td.addr{white-space:normal; min-width:180px;}
+  .ordtbl td,.ordtbl th{white-space:nowrap;} .ordtbl td.addr{white-space:normal; min-width:180px;}
   .ordtbl tr.hl td{background:#fff3cd;}
+  /* 注文者・注文商品一覧（納品書PDFから作る一覧表の体裁） */
+  .ordhead{display:none;}
+  body.ordview .ordhead{display:block; margin:2px 0 10px;}
+  .ordhead h1{font-size:20px; margin:0 0 6px;}
+  .ordhead .ordsub{font-size:12px; color:#555;}
+  body.ordview .ordtbl, body.ordview .prodtbl{border:none;}
+  body.ordview .ordtbl th, body.ordview .ordtbl td,
+  body.ordview .prodtbl th, body.ordview .prodtbl td{border:none; border-bottom:1px solid #e3e3e3; padding:5px 7px;}
+  body.ordview .ordtbl thead th, body.ordview .prodtbl thead th{background:#f0f0f0; border-bottom:1px solid #cfcfcf; font-weight:bold;}
+  .prodtbl{width:auto; min-width:46%;}
+  .prodtbl td.num,.prodtbl th.num{text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap;}
+  .prodtbl tr.tot td{font-weight:bold; border-bottom:2px solid #cfcfcf;}
+  body.ordview .ordtbl td.ord{font-size:inherit; color:inherit;}
   .splitbox{margin-top:16px; padding-top:14px; border-top:1px dashed #d5d5d5;}
   .splitbox table{font-size:12px;} .splitbox td input{width:100%; font-size:12px; padding:3px 5px; border:1px solid var(--line); border-radius:5px;}
   .splitbox tr.mix td{background:#fff3cd;}
@@ -161,6 +174,15 @@
     tr.unpicked{display:none;}
     .ordtbl tr.hl td{background:#fff3cd !important; -webkit-print-color-adjust:exact; print-color-adjust:exact;}
     @page{size:A4; margin:10mm;}
+    /* 注文者・注文商品一覧は横向き・ページ番号つき */
+    @page ordpage{size:A4 landscape; margin:10mm 10mm 12mm;
+      @bottom-center{content:counter(page) " / " counter(pages); font-size:9px; color:#555;}}
+    body.ordview #output{page:ordpage;}
+    body.ordview .print-head, body.ordview .meta, body.ordview #sumTitle, body.ordview #listTitle,
+    body.ordview #listTable > .fmtnote{display:none !important;}
+    body.ordview .prodtbl, body.ordview .prodtbl tr.tot td{-webkit-print-color-adjust:exact; print-color-adjust:exact;}
+    body.ordview .ordtbl thead th, body.ordview .prodtbl thead th{background:#f0f0f0 !important; -webkit-print-color-adjust:exact; print-color-adjust:exact;}
+    body.ordview #summary{margin-bottom:14px;}
   }
 </style>
 </head>
@@ -289,13 +311,14 @@
       <div class="print-head">
         <h1 style="font-size:16px;margin:0;">発送リスト（未発送）</h1>
       </div>
+      <div class="ordhead" id="ordHead"></div>
       <div class="meta" id="meta"></div>
       <div class="viewrow noprint"><label>一覧の形式
         <select id="viewMode">
-          <option value="dest">発送先ごと（宛名・電話・梱包数）</option>
-          <option value="order">注文ごと（注文日・注文番号・都道府県・小計）</option>
+          <option value="order">注文者・注文商品一覧（注文日・注文番号・住所・小計）</option>
+          <option value="dest">発送先ごと（宛名・電話・梱包数・出力する宛先の選択）</option>
         </select></label></div>
-      <h2 class="sec">■ 商品別 集計</h2>
+      <h2 class="sec" id="sumTitle">■ 商品別 集計</h2>
       <div id="summary"></div>
       <h2 class="sec" id="listTitle">■ 発送先一覧</h2>
       <div id="listTable"></div>
@@ -370,7 +393,7 @@ $('genBtn').addEventListener('click', render);
 $('printBtn').addEventListener('click', ()=>window.print());
 $('fmtBtn').addEventListener('click', exportFmt);
 $('clearBtn').addEventListener('click', ()=>{
-  filesData=[]; currentRecs=[]; currentGroups=[]; pickMap={}; telManual={}; nameManual={}; packManual={}; telFilled=0; merged=0; renderFileList();  // テンプレートは残す $('output').style.display='none';
+  filesData=[]; currentRecs=[]; currentGroups=[]; pickMap={}; telManual={}; nameManual={}; packManual={}; telFilled=0; merged=0; renderFileList(); document.body.classList.remove('ordview');  // テンプレートは残す $('output').style.display='none';
   $('emptyMsg').style.display='block'; $('emptyMsg').textContent='ファイルを読み込むとここに一覧が表示されます。';
   $('genBtn').disabled=true; $('printBtn').disabled=true; $('fmtBtn').disabled=true;
   fileInput.value='';
@@ -995,7 +1018,10 @@ function render(){
     const mark = d.pack!==d.qty ? ' class="c pkdiff"' : ' class="c"';
     sh+=`<tr><td>${esc(src)}</td><td>${esc(prod)}</td><td class="c">${d.qty}</td><td${mark}>${d.pack}</td></tr>`; });
   sh+='</tbody></table>';
-  $('summary').innerHTML=sh;
+  const ordView = $('viewMode').value==='order';
+  document.body.classList.toggle('ordview', ordView);
+  $('summary').innerHTML = ordView ? prodSummaryHTML(recs) : sh;
+  $('ordHead').innerHTML = ordView ? ordHeadHTML(recs) : '';
 
   // 同一宛先でまとめる
   const groups=[]; const gmap={};
@@ -1981,8 +2007,61 @@ function prefOf(r){
   const m = String(r.addr||'').match(/^(東京都|北海道|(?:京都|大阪)府|.{2,3}県)/);
   return m ? m[1] : '';
 }
+// 一覧でいちばん多い商品（これ以外の商品は黄色で目立たせる）
+function mainProduct(recs){
+  const n = {};
+  recs.forEach(r=>{ const k = r.product||''; n[k] = (n[k]||0) + 1; });
+  const ks = Object.keys(n);
+  if(ks.length < 2) return null;
+  return ks.sort((a,b)=>n[b]-n[a])[0];
+}
+// SKUの末尾からショップ名を推定（全件が同じショップのときだけ見出しに出す）
+const SHOP_SUFFIX = [[/_ikusa$/i,'IKUSA'],[/[_-]riumo$/i,'Riumo'],[/[_-]hugpet$/i,'HugPet'],[/_kurashi\d*$/i,'暮らし工学Labo'],
+  [/-carefit\d*$/i,'ケアフィット'],[/-karada$/i,'からだ'],[/-magnight$/i,'Mag Night'],[/-eight$/i,'eight']];
+function shopOf(sku){ for(const [re,nm] of SHOP_SUFFIX) if(re.test(sku||'')) return nm; return ''; }
+function shopName(recs){
+  const n = {};
+  recs.forEach(r=>{ const s = shopOf(r.sku); if(s) n[s] = (n[s]||0) + 1; });
+  const ks = Object.keys(n).sort((a,b)=>n[b]-n[a]);
+  return ks.length && n[ks[0]] >= recs.length/2 ? ks[0] : '';
+}
+const SRC_DOC = {'Amazon':'Amazon 出荷用納品書PDF', 'TikTok':'TikTok Shop 注文一覧', 'Qoo10':'Qoo10 注文一覧'};
+function ordHeadHTML(recs){
+  const dates = recs.map(r=>r.orderDate).filter(Boolean).sort();
+  const orders = new Set(recs.map(r=>r.order)).size;
+  const main = mainProduct(recs);
+  const parts = [];
+  if(dates.length) parts.push('注文日：' + (dates[0]===dates[dates.length-1] ? dates[0] : `${dates[0]}〜${dates[dates.length-1]}`));
+  const bySrc = {};
+  filesData.forEach(f=>{ const s = (f.rows[0]||{}).source || ''; bySrc[s] = (bySrc[s]||0) + 1; });
+  const srcTxt = Object.keys(bySrc).map(s=>`${SRC_DOC[s]||s||'読込ファイル'} ${bySrc[s]}ファイル`).join('・');
+  if(srcTxt) parts.push(srcTxt + 'より');
+  parts.push(`全${orders}件（黄色＝数量2以上${main ? '・' + esc(main) + '以外' : ''}）`);
+  const shop = shopName(recs);
+  return `<h1>${shop ? esc(shop) + ' ' : ''}注文者・注文商品一覧</h1><div class="ordsub">${parts.join('　／　')}</div>`;
+}
+function prodSummaryHTML(recs){
+  const m = {}, order = [];
+  recs.forEach(r=>{
+    const k = (r.product||'') + '\u0001' + (r.sku||'');
+    if(!m[k]){ m[k] = {prod:r.product||'', sku:r.sku||'', orders:new Set(), qty:0, amt:0, priced:false}; order.push(k); }
+    const qn = parseInt(r.qty)||1;
+    m[k].orders.add(r.order); m[k].qty += qn;
+    if(r.price!=null && r.price!==''){ m[k].amt += r.price*qn; m[k].priced = true; }
+  });
+  order.sort((a,b)=>m[b].orders.size - m[a].orders.size);
+  const yen = (v,ok)=> ok ? '¥'+v.toLocaleString('ja-JP') : '';
+  let h = '<table class="prodtbl"><thead><tr><th>商品</th><th>SKU</th><th class="num">注文件数</th><th class="num">数量合計</th><th class="num">金額合計</th></tr></thead><tbody>';
+  let tq = 0, ta = 0, anyPrice = false;
+  order.forEach(k=>{ const d = m[k]; tq += d.qty; ta += d.amt; anyPrice = anyPrice || d.priced;
+    h += `<tr><td>${esc(d.prod)}</td><td>${esc(d.sku)}</td><td class="num">${d.orders.size}</td><td class="num">${d.qty}</td><td class="num">${yen(d.amt,d.priced)}</td></tr>`; });
+  const tOrders = new Set(recs.map(r=>r.order)).size;
+  h += `<tr class="tot"><td>合計</td><td></td><td class="num">${tOrders}</td><td class="num">${tq}</td><td class="num">${yen(ta,anyPrice)}</td></tr>`;
+  return h + '</tbody></table>';
+}
 function orderTableHTML(recs){
-  // 1注文の行数と、数量2以上・複数商品の注文（黄色で目立たせる）
+  // 数量2以上・複数商品・いちばん多い商品以外の注文は黄色で目立たせる
+  const main = mainProduct(recs);
   const byOrder = {};
   recs.forEach(r=>{ (byOrder[r.order]=byOrder[r.order]||[]).push(r); });
   let no = 0, last = null;
@@ -1991,7 +2070,7 @@ function orderTableHTML(recs){
   recs.forEach(r=>{
     const first = r.order !== last; if(first){ no++; last = r.order; }
     const grp = byOrder[r.order];
-    const hl = grp.length>1 || grp.some(x=>(parseInt(x.qty)||1)>1);
+    const hl = grp.length>1 || grp.some(x=>(parseInt(x.qty)||1)>1 || (main && (x.product||'')!==main));
     const pref = prefOf(r);
     const addr = pref && String(r.addr||'').startsWith(pref) ? r.addr.slice(pref.length) : (r.addr||'');
     const qn = parseInt(r.qty)||1;
@@ -2002,7 +2081,7 @@ function orderTableHTML(recs){
       `<td class="addr">${first?esc(addr):''}</td><td>${esc(r.product||'')}</td><td>${esc(r.sku||'')}</td>`+
       `<td class="num">${esc(r.qty)}</td><td class="num">${sub}</td></tr>`;
   });
-  return h+'</tbody></table><div class="fmtnote">黄色の行は、数量が2以上か、1件に複数の商品が入っている注文です。</div>';
+  return h+`</tbody></table><div class="fmtnote">黄色の行は、数量が2以上${main ? '・' + esc(main) + '以外の商品' : ''}・1件に複数の商品が入っている注文です。</div>`;
 }
 $('viewMode').addEventListener('change', ()=>{ if(filesData.length) render(); });
 
