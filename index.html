@@ -53,6 +53,11 @@
   .fmtbox{margin-top:16px; padding-top:14px; border-top:1px dashed #d5d5d5;}
   .fmttitle{font-size:13px; font-weight:bold; color:var(--blue); margin-bottom:2px;}
   .fmtbox .controls{margin-top:8px; gap:14px;}
+  .ymbox{margin-top:10px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:#fafafa;}
+  .ymtitle{font-size:12px; color:#666; margin-bottom:8px;}
+  .ymgrid{display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:8px 14px;}
+  .ymgrid label{display:flex; flex-direction:column; gap:3px; font-size:12px;}
+  .ymgrid input{padding:6px 8px; border:1px solid var(--line); border-radius:6px; font-size:13px;}
   .fmtbox select{padding:6px 8px; border:1px solid var(--line); border-radius:6px; font-size:13px; background:#fff;}
   .fmtnote{font-size:12px; color:var(--gray); margin-top:8px; line-height:1.6;}
   .fmtwarn{margin-top:10px; padding:10px 12px; border-radius:8px; font-size:12px; line-height:1.7;
@@ -188,6 +193,7 @@
             <select id="fmtMode">
               <option value="clickpost">クリックポスト 公式CSV（直接取込）</option>
               <option value="sagawa">佐川急便 取込CSV（直接取込）</option>
+              <option value="yamato">ヤマト運輸 B2クラウド 取込CSV（基本レイアウト）</option>
               <option value="generic">手入力シート貼付用CSV（11列）</option>
             </select>
           </label>
@@ -206,6 +212,17 @@
               <option value="sjis">Shift_JIS（クリックポストはこれ）</option>
               <option value="utf8">UTF-8 BOM付き（佐川・スプレッドシートはこれ）</option>
             </select>
+          </label>
+          <label id="ymKindWrap" style="display:none;">送り状種類
+            <select id="ymKind">
+              <option value="0">0：宅急便（発払い）</option>
+              <option value="8">8：宅急便コンパクト</option>
+              <option value="A">A：ネコポス</option>
+              <option value="7">7：クロネコゆうパケット</option>
+            </select>
+          </label>
+          <label id="ymDateWrap" style="display:none;">出荷予定日
+            <input type="date" id="ymDate" style="padding:5px 6px;border:1px solid var(--line);border-radius:6px;font-size:13px;">
           </label>
           <label id="lenWrap" style="display:none;">品名・氏名の文字数（住所は16固定）
             <select id="sgLen">
@@ -238,6 +255,19 @@
           <button class="mini" data-bulk="none">全解除</button>
           <button class="mini" data-bulk="invert">選択を反転</button>
           <span class="counts" id="counts"></span>
+        </div>
+        <div class="ymbox" id="ymBox" style="display:none;">
+          <div class="ymtitle">ヤマト用の固定値（この端末のブラウザに保存されます。外部には送信されません）</div>
+          <div class="ymgrid">
+            <label>請求先顧客コード<input id="ymBill" inputmode="numeric" placeholder="半角数字10〜12桁（必須）"></label>
+            <label>請求先分類コード<input id="ymBillCls" inputmode="numeric" placeholder="空欄または3桁"></label>
+            <label>運賃管理番号<input id="ymFare" inputmode="numeric" placeholder="2桁（例 01・必須）"></label>
+            <label>ご依頼主名<input id="ymFromName" placeholder="例 Raffinato（必須）"></label>
+            <label>ご依頼主電話番号<input id="ymFromTel" placeholder="例 06-0000-0000（必須）"></label>
+            <label>ご依頼主郵便番号<input id="ymFromZip" placeholder="例 530-0047（必須）"></label>
+            <label>ご依頼主住所<input id="ymFromAddr" placeholder="都道府県から（必須）"></label>
+            <label>ご依頼主建物名<input id="ymFromBldg" placeholder="任意"></label>
+          </div>
         </div>
         <div class="fmtnote" id="fmtNote"></div>
         <div class="fmtwarn" id="fmtWarn" style="display:none;"></div>
@@ -1495,6 +1525,153 @@ function buildSagawaRows(recs, useTpl){
   return {rows, warns};
 }
 
+/* ===== ヤマト運輸 B2クラウド「外部データから発行」基本レイアウト（95列） =====
+   列の並びは公式テンプレート newb2web_template1.xls（外部データ取り込み基本レイアウト）の1行目どおり。
+   ヤマトは「列の削除や並び替えはしないでください」としているので、列数と順番を変えないこと。
+   文字数は「全角16文字/半角32文字」のような指定なので、全角＝2・半角＝1で数えて上限を守る。 */
+const YAMATO_HEADER = [
+  'お客様管理番号','送り状種類','クール区分','伝票番号','出荷予定日','お届け予定日','配達時間帯','お届け先コード',
+  'お届け先電話番号','お届け先電話番号枝番','お届け先郵便番号','お届け先住所','お届け先アパートマンション名',
+  'お届け先会社・部門１','お届け先会社・部門２','お届け先名','お届け先名(ｶﾅ)','敬称',
+  'ご依頼主コード','ご依頼主電話番号','ご依頼主電話番号枝番','ご依頼主郵便番号','ご依頼主住所','ご依頼主アパートマンション',
+  'ご依頼主名','ご依頼主名(ｶﾅ)','品名コード１','品名１','品名コード２','品名２','荷扱い１','荷扱い２','記事',
+  'ｺﾚｸﾄ代金引換額（税込)','内消費税額等','止置き','営業所コード','発行枚数','個数口表示フラグ',
+  '請求先顧客コード','請求先分類コード','運賃管理番号',
+  'クロネコwebコレクトデータ登録','クロネコwebコレクト加盟店番号','クロネコwebコレクト申込受付番号１',
+  'クロネコwebコレクト申込受付番号２','クロネコwebコレクト申込受付番号３',
+  'お届け予定ｅメール利用区分','お届け予定ｅメールe-mailアドレス','入力機種','お届け予定ｅメールメッセージ',
+  'お届け完了ｅメール利用区分','お届け完了ｅメールe-mailアドレス','お届け完了ｅメールメッセージ',
+  'クロネコ収納代行利用区分','予備','収納代行請求金額(税込)','収納代行内消費税額等','収納代行請求先郵便番号',
+  '収納代行請求先住所','収納代行請求先住所（アパートマンション名）','収納代行請求先会社・部門名１',
+  '収納代行請求先会社・部門名２','収納代行請求先名(漢字)','収納代行請求先名(カナ)','収納代行問合せ先名(漢字)',
+  '収納代行問合せ先郵便番号','収納代行問合せ先住所','収納代行問合せ先住所（アパートマンション名）',
+  '収納代行問合せ先電話番号','収納代行管理番号','収納代行品名','収納代行備考','複数口くくりキー',
+  '検索キータイトル1','検索キー1','検索キータイトル2','検索キー2','検索キータイトル3','検索キー3',
+  '検索キータイトル4','検索キー4','検索キータイトル5','検索キー5','予備','予備',
+  '投函予定メール利用区分','投函予定メールe-mailアドレス','投函予定メールメッセージ',
+  '投函完了メール（お届け先宛）利用区分','投函完了メール（お届け先宛）e-mailアドレス','投函完了メール（お届け先宛）メールメッセージ',
+  '投函完了メール（ご依頼主宛）利用区分','投函完了メール（ご依頼主宛）e-mailアドレス','投函完了メール（ご依頼主宛）メールメッセージ',
+];
+const YM_COL = Object.fromEntries(YAMATO_HEADER.map((c,i)=>[c,i]).filter(([c])=>c!=='予備'));
+// 上限（半角換算のバイト数）
+const YM_LEN = { addr: 64, bldg: 32, name: 32, item: 50, mng: 50 };
+const YM_KIND_NAME = {'0':'宅急便（発払い）','8':'宅急便コンパクト','A':'ネコポス','7':'クロネコゆうパケット'};
+const YM_FIELDS = ['ymBill','ymBillCls','ymFare','ymFromName','ymFromTel','ymFromZip','ymFromAddr','ymFromBldg','ymKind'];
+const YM_STORE = 'okurijo_yamato_v1';
+
+// 全角2・半角1で数える（半角カナ・ASCIIは1）
+function ymWidth(s){ let n=0; for(const ch of String(s||'')){ const c=ch.charCodeAt(0); n += (c<0x80 || (c>=0xFF61 && c<=0xFF9F)) ? 1 : 2; } return n; }
+// 幅 w までで切る。切った残りも返す
+function ymCut(s, w){
+  let out='', n=0; const arr=[...String(s||'')];
+  for(let i=0;i<arr.length;i++){ const d=ymWidth(arr[i]); if(n+d>w) return [out, arr.slice(i).join('')]; out+=arr[i]; n+=d; }
+  return [out, ''];
+}
+function ymLoad(){
+  let v={}; try{ v = JSON.parse(localStorage.getItem(YM_STORE)||'{}') || {}; }catch(e){}
+  YM_FIELDS.forEach(id=>{ if($(id) && v[id]!=null) $(id).value = v[id]; });
+  if($('ymDate') && !$('ymDate').value){
+    const d=new Date(), p=n=>String(n).padStart(2,'0');
+    $('ymDate').value = `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;
+  }
+}
+function ymSave(){
+  const v={}; YM_FIELDS.forEach(id=>{ if($(id)) v[id]=$(id).value.trim(); });
+  try{ localStorage.setItem(YM_STORE, JSON.stringify(v)); }catch(e){}
+}
+function ymSettings(){
+  const g=id=>($(id)? $(id).value.trim() : '');
+  return {
+    kind: g('ymKind') || '0',
+    date: g('ymDate').replace(/-/g,'/'),
+    bill: toHalf(g('ymBill')).replace(/[^0-9]/g,''),
+    billCls: toHalf(g('ymBillCls')).replace(/[^0-9]/g,''),
+    fare: toHalf(g('ymFare')).replace(/[^0-9]/g,''),
+    fromName: g('ymFromName'), fromTel: toHalf(g('ymFromTel')).replace(/[^0-9-]/g,''),
+    fromZip: toHalf(g('ymFromZip')).replace(/[^0-9]/g,''), fromAddr: g('ymFromAddr'), fromBldg: g('ymFromBldg'),
+  };
+}
+
+function buildYamatoRows(recs, st){
+  const rows=[], warns=[];
+  const telReq = true;   // 宅急便・コンパクト・ネコポス・ゆうパケットはどれも電話番号が必須
+
+  // 固定値（ご依頼主・請求先）の確認。どれも宅急便・ネコポスの必須項目
+  if(!/^\d{10,12}$/.test(st.bill)) warns.push(`請求先顧客コードが半角数字10〜12桁ではありません（${st.bill||'空欄'}）。B2クラウドの「1件ずつ発行」画面の「請求先」で確認できます`);
+  if(st.billCls && !/^\d{3}$/.test(st.billCls)) warns.push(`請求先分類コードは空欄か半角数字3桁です（${st.billCls}）`);
+  if(!/^\d{2}$/.test(st.fare)) warns.push(`運賃管理番号が半角数字2桁ではありません（${st.fare||'空欄'}）`);
+  if(!st.fromName) warns.push('ご依頼主名が空欄です');
+  if(!st.fromTel)  warns.push('ご依頼主電話番号が空欄です');
+  if(st.fromZip.length!==7) warns.push(`ご依頼主郵便番号が7桁ではありません（${st.fromZip||'空欄'}）`);
+  if(!st.fromAddr) warns.push('ご依頼主住所が空欄です');
+  if(!/^\d{4}\/\d{2}\/\d{2}$/.test(st.date)) warns.push('出荷予定日が入っていません');
+
+  const [fromName] = ymCut(st.fromName, YM_LEN.name);
+  const [fromAddr, fromRest] = ymCut(st.fromAddr, YM_LEN.addr);
+  const [fromBldg] = ymCut([fromRest, st.fromBldg].filter(Boolean).join(' '), YM_LEN.bldg);
+
+  const dup={}, dupName={};
+  recs.forEach(r=>{ const k=groupKey(r); dup[k]=(dup[k]||0)+1; if(!dupName[k]) dupName[k]=r.name||k; });
+  Object.keys(dup).filter(k=>dup[k]>1).forEach(k=>{
+    warns.push(`${dupName[k]} 様：同じ宛先で ${dup[k]} 明細あるため送り状も ${dup[k]} 枚になります（1個口にまとめる場合は不要な行を削除してください）`);
+  });
+
+  recs.forEach(r=>{
+    const who = (r.name||r.order||'').trim();
+    const zip = fmtZipPlain(r.zip);
+    const tel = fmtTel(r.tel);
+    const name0 = String(r.name||'').trim();
+    const item0 = fmtContent(r) || '雑貨';
+
+    // 住所：都道府県〜番地を「お届け先住所」（全角32文字）へ、建物名を「アパートマンション名」（全角16文字）へ
+    const a1 = String(r.addr1 || r.addr || '').trim();
+    const a2 = String(r.addr2 || '').trim();
+    const a3 = String(r.addr3 || '').trim();
+    let [addr, addrRest] = ymCut(a1 + a2, YM_LEN.addr);
+    // 入りきらないときは、途中の空白（町名・番地と建物名の区切り）で分けて残りを建物欄へ回す
+    if(addrRest){
+      const sp = Math.max(addr.lastIndexOf(' '), addr.lastIndexOf('　'));
+      if(sp > 4){ addrRest = addr.slice(sp+1) + addrRest; addr = addr.slice(0, sp); }
+    }
+    const [bldg, bldgRest] = ymCut([addrRest, a3].filter(Boolean).join(' '), YM_LEN.bldg);
+    const [name] = ymCut(name0, YM_LEN.name);
+    const [item] = ymCut(item0, YM_LEN.item);
+    const mng = String(r.order||'').replace(/[^0-9A-Za-z]/g,'').slice(0, YM_LEN.mng);
+
+    if(zip.length!==7) warns.push(`${who}：郵便番号が7桁ではありません（${r.zip||'空欄'}）`);
+    if(!name0) warns.push(`${who||r.order}：お届け先名が空欄です`);
+    if(telReq && !tel) warns.push(`${who}：電話番号がありません（ヤマトは必須）${r.source==='Amazon'?'／セラーセントラル→注文レポート→「FBM未出荷注文」をダウンロードして一緒に読み込むか、一覧の電話番号欄に直接入力してください':''}`);
+    if(tel.length > 15) warns.push(`${who}：電話番号が15桁を超えています（${tel}）`);
+    if(ymWidth(name0) > YM_LEN.name) warns.push(`${who}：お届け先名が全角16文字を超えるため切り詰めました（${name0} → ${name}）`);
+    if(ymWidth(item0) > YM_LEN.item) warns.push(`${who}：品名が全角25文字を超えるため切り詰めました（${item0} → ${item}）`);
+    if(bldgRest) warns.push(`${who}：住所が「お届け先住所（全角32文字）」と「アパートマンション名（全角16文字）」に収まらず末尾を切り捨てました（${bldgRest}）`);
+    if(!/^(東京都|北海道|(?:京都|大阪)府|.{2,3}県)/.test(a1)) warns.push(`${who}：住所が都道府県から始まっていません（${a1}）。一覧で住所を直してください`);
+
+    const row = new Array(YAMATO_HEADER.length).fill('');
+    const set = (col, v) => { row[YM_COL[col]] = v; };
+    set('お客様管理番号', mng);
+    set('送り状種類', st.kind);
+    set('出荷予定日', st.date);
+    set('お届け先電話番号', tel);
+    set('お届け先郵便番号', zip);
+    set('お届け先住所', addr);
+    set('お届け先アパートマンション名', bldg);
+    set('お届け先名', name);
+    set('敬称', '様');
+    set('ご依頼主電話番号', st.fromTel);
+    set('ご依頼主郵便番号', st.fromZip);
+    set('ご依頼主住所', fromAddr);
+    set('ご依頼主アパートマンション', fromBldg);
+    set('ご依頼主名', fromName);
+    set('品名１', item);
+    set('請求先顧客コード', st.bill);
+    set('請求先分類コード', st.billCls);
+    set('運賃管理番号', st.fare);
+    rows.push(row);
+  });
+  return {rows, warns};
+}
+
 function buildGenericRows(recs, method){
   const rows=[], warns=[];
   recs.forEach(r=>{
@@ -1654,6 +1831,28 @@ function exportFmt(){
     return;
   }
 
+  if(mode==='yamato'){
+    ymSave();
+    const st = ymSettings();
+    const {rows, warns} = buildYamatoRows(target, st);
+    const csv = toCSV([YAMATO_HEADER, ...rows]);
+    downloadCSV(csv, `ヤマト_${YM_KIND_NAME[st.kind]||st.kind}_${ts}.csv`, enc);
+    const bad = (enc==='sjis') ? findUnencodable(rows) : [];
+    if(bad.length) warns.push(`Shift_JISで表現できない文字が含まれています（${bad.join(' ')}）。取込先で「?」になる場合があります`);
+
+    let html = `<b>ヤマト運輸 B2クラウド取込CSVを ${rows.length} 件出力しました（${esc(YM_KIND_NAME[st.kind]||st.kind)}・出荷予定日 ${esc(st.date)}）</b>`;
+    html += `B2クラウド「外部データから発行」で取込みパターン「基本レイアウト」を選び、<b>取込開始行を「2」</b>にして取り込んでください（1行目は見出しです）。<br>`;
+    html += `基本レイアウト${YAMATO_HEADER.length}列のまま出力しています（${enc==='sjis'?'Shift_JIS':'UTF-8 BOM付き'}）。列の削除・並び替えはしないでください。<br>`;
+    if(skipped) html += `チェックの入っていない ${skipped} 件は含んでいません。<br>`;
+    if(warns.length){
+      html += `要確認 ${warns.length} 件：<br>・` + warns.map(esc).join('<br>・');
+      showWarn(html, false);
+    }else{
+      showWarn(html, true);
+    }
+    return;
+  }
+
   // --- 手入力シート貼付用（11列） ---
   const method = $('shipMethod').value;
   const {rows, warns} = buildGenericRows(target, method);
@@ -1722,6 +1921,7 @@ document.querySelectorAll('button[data-bulk]').forEach(btn=>{
 const FMT_NOTES = {
   clickpost: 'クリックポスト公式CSV（8列 / Shift_JIS / 1ファイル40件まで / 住所各欄20文字以内）で出力します。ヘッダー行はそのまま残してアップロードしてください。',
   sagawa: '',   // updateFmtNote で内容を組み立てる
+  yamato: 'ヤマト運輸 B2クラウドの「外部データから発行」用に、公式の基本レイアウト（95列 / Shift_JIS）で出力します。下の請求先とご依頼主は必須です（一度入れればこのブラウザに保存されます）。電話番号はお届け先も必須です。',
   generic: 'スプレッドシート「手入力」シートと同じ11列で出力します。配送方法列には上で選んだ業者が入るので、佐川はここから伝票を作成してください。'
 };
 function updateFmtNote(){
@@ -1739,10 +1939,15 @@ function updateFmtNote(){
   $('zipWrap').style.display    = (mode==='sagawa') ? '' : 'none';
   $('lenWrap').style.display    = (mode==='sagawa') ? '' : 'none';
   $('mngWrap').style.display    = (mode==='sagawa') ? '' : 'none';
-  $('csvEnc').value = (mode==='clickpost') ? 'sjis' : 'utf8';
+  $('ymKindWrap').style.display = (mode==='yamato') ? '' : 'none';
+  $('ymDateWrap').style.display = (mode==='yamato') ? '' : 'none';
+  $('ymBox').style.display      = (mode==='yamato') ? '' : 'none';
+  $('csvEnc').value = (mode==='clickpost' || mode==='yamato') ? 'sjis' : 'utf8';
   $('fmtWarn').style.display='none';
 }
 $('fmtMode').addEventListener('change', updateFmtNote);
+ymLoad();
+YM_FIELDS.forEach(id=>{ if($(id)) $(id).addEventListener('change', ymSave); });
 updateFmtNote();
 
 function renderFileList(){
