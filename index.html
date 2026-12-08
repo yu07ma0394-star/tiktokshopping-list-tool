@@ -248,9 +248,7 @@
           <label id="ymKindWrap" style="display:none;">送り状種類
             <select id="ymKind">
               <option value="0">0：宅急便（発払い）</option>
-              <option value="8">8：宅急便コンパクト</option>
               <option value="A">A：ネコポス</option>
-              <option value="7">7：クロネコゆうパケット</option>
             </select>
           </label>
           <label id="ymDateWrap" style="display:none;">出荷予定日
@@ -1571,7 +1569,7 @@ const YAMATO_HEADER = [
 const YM_COL = Object.fromEntries(YAMATO_HEADER.map((c,i)=>[c,i]).filter(([c])=>c!=='予備'));
 // 上限（半角換算のバイト数）
 const YM_LEN = { addr: 64, bldg: 32, name: 32, item: 50, mng: 50 };
-const YM_KIND_NAME = {'0':'宅急便（発払い）','8':'宅急便コンパクト','A':'ネコポス','7':'クロネコゆうパケット'};
+const YM_KIND_NAME = {'0':'宅急便（発払い）','A':'ネコポス'};   // 使うのはこの2種類だけ
 const YM_FIELDS = ['ymBill','ymBillCls','ymFare','ymFromName','ymFromTel','ymFromZip','ymFromAddr','ymFromBldg','ymKind'];
 const YM_STORE = 'okurijo_yamato_v1';
 
