@@ -1214,14 +1214,13 @@ function fmtTel(t){
 
 // 内容品：短縮商品名（個数2以上なら ×n）
 // 未登録SKUは商品名から【…】を除き、先頭の語だけを使って短くする
-// 優先順：セット品の基本名 → 一覧の「商品」欄で書き換えた名前 → 登録済みの短縮名 → 在庫管理システムの名前 → 商品名を縮めたもの
-// （一覧に出る名前と送り状の品名をそろえる。書き換えれば次回から送り状にもその名前が出る）
+// 品名は「■ 商品別 集計」の商品欄に出ている名前と同じにする。
+// 優先順：集計表で書き換えた名前 → セット品の基本名 → 集計表の自動の名前（登録済みの短縮名 → 在庫管理システムの名前 → 商品名を縮めたもの）
 function contentName(r){
-  if(SKU_CONTENT[r.sku]) return SKU_CONTENT[r.sku];
   if(shortUser[shortKey(r)]) return shortUser[shortKey(r)];
-  if(SKU_SHORT[r.sku]) return SKU_SHORT[r.sku];
-  const mn = masterName(r.sku);
-  if(mn) return mn;
+  if(SKU_CONTENT[r.sku]) return SKU_CONTENT[r.sku];
+  const sn = shortName(r).replace(/\s*\[([^\]]*)\]$/, ' $1').trim();   // 「名前 [色]」→「名前 色」
+  if(sn) return sn;
   let s = String(r.fullname||'')
     .replace(/\[[^\]]*\]|［[^］]*］|《[^》]*》|≪[^≫]*≫/g,' ')   // [ラッフィナート] などのブランド表記を除去
     .replace(/[¥￥][\d,]+.*$/,'')      // 末尾の金額を除去
