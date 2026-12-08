@@ -295,7 +295,7 @@
             <label>請求先分類コード<input id="ymBillCls" inputmode="numeric" placeholder="空欄または3桁"></label>
             <label>運賃管理番号<input id="ymFare" inputmode="numeric" placeholder="2桁（例 01・必須）"></label>
             <label>ご依頼主名<input id="ymFromName" value="発送担当者" placeholder="例 Raffinato（必須）"></label>
-            <label>ご依頼主電話番号<input id="ymFromTel" placeholder="例 06-0000-0000（必須）"></label>
+            <label>ご依頼主電話番号<input id="ymFromTel" value="000-0000-0000" placeholder="000-0000-0000（必須）"></label>
             <label>ご依頼主郵便番号<input id="ymFromZip" value="542-0081" placeholder="例 530-0047（必須）"></label>
             <label>ご依頼主住所<input id="ymFromAddr" value="大阪府大阪市中央区南船場１丁目５－２１" placeholder="都道府県から（必須）"></label>
             <label>ご依頼主建物名<input id="ymFromBldg" value="大日南船場ビル６階" placeholder="任意"></label>
@@ -1610,7 +1610,10 @@ function ymSettings(){
 
 function buildYamatoRows(recs, st){
   const rows=[], warns=[];
-  const telReq = true;   // 宅急便・コンパクト・ネコポス・ゆうパケットはどれも電話番号が必須
+  // 電話番号はB2クラウドの必須項目。分からないときは「000-0000-0000」で登録してよい（ヤマトに確認済み・2026-12-08）
+  const TEL_NONE = '000-0000-0000';
+  if(!st.fromTel) st.fromTel = TEL_NONE;
+  let telNone = 0;
 
   // 固定値（ご依頼主・請求先）の確認。どれも宅急便・ネコポスの必須項目
   if(!/^\d{10,12}$/.test(st.bill)) warns.push(`請求先顧客コードが半角数字10〜12桁ではありません（${st.bill||'空欄'}）。B2クラウドの「1件ずつ発行」画面の「請求先」で確認できます`);
@@ -1635,7 +1638,8 @@ function buildYamatoRows(recs, st){
   recs.forEach(r=>{
     const who = (r.name||r.order||'').trim();
     const zip = fmtZipPlain(r.zip);
-    const tel = fmtTel(r.tel);
+    let tel = fmtTel(r.tel);
+    if(!tel){ tel = TEL_NONE; telNone++; }
     const name0 = String(r.name||'').trim();
     const item0 = fmtContent(r) || '雑貨';
 
@@ -1656,7 +1660,6 @@ function buildYamatoRows(recs, st){
 
     if(zip.length!==7) warns.push(`${who}：郵便番号が7桁ではありません（${r.zip||'空欄'}）`);
     if(!name0) warns.push(`${who||r.order}：お届け先名が空欄です`);
-    if(telReq && !tel) warns.push(`${who}：電話番号がありません（ヤマトは必須）${r.source==='Amazon'?'／セラーセントラル→注文レポート→「FBM未出荷注文」をダウンロードして一緒に読み込むか、一覧の電話番号欄に直接入力してください':''}`);
     if(tel.length > 15) warns.push(`${who}：電話番号が15桁を超えています（${tel}）`);
     if(ymWidth(name0) > YM_LEN.name) warns.push(`${who}：お届け先名が全角16文字を超えるため切り詰めました（${name0} → ${name}）`);
     if(ymWidth(item0) > YM_LEN.item) warns.push(`${who}：品名が全角25文字を超えるため切り詰めました（${item0} → ${item}）`);
@@ -1685,6 +1688,7 @@ function buildYamatoRows(recs, st){
     set('運賃管理番号', st.fare);
     rows.push(row);
   });
+  if(telNone) warns.push(`お届け先の電話番号が無い ${telNone} 件は「${TEL_NONE}」で出力しました`);
   return {rows, warns};
 }
 
@@ -1937,7 +1941,7 @@ document.querySelectorAll('button[data-bulk]').forEach(btn=>{
 const FMT_NOTES = {
   clickpost: 'クリックポスト公式CSV（8列 / Shift_JIS / 1ファイル40件まで / 住所各欄20文字以内）で出力します。ヘッダー行はそのまま残してアップロードしてください。',
   sagawa: '',   // updateFmtNote で内容を組み立てる
-  yamato: 'ヤマト運輸 B2クラウドの「外部データから発行」用に、公式の基本レイアウト（95列 / Shift_JIS）で出力します。下の請求先とご依頼主は必須です（一度入れればこのブラウザに保存されます）。電話番号はお届け先も必須です。',
+  yamato: 'ヤマト運輸 B2クラウドの「外部データから発行」用に、公式の基本レイアウト（95列 / Shift_JIS）で出力します。下の請求先とご依頼主は必須です（一度入れればこのブラウザに保存されます）。電話番号が無い注文は「000-0000-0000」で出力します（ご依頼主も初期値は 000-0000-0000）。',
   generic: 'スプレッドシート「手入力」シートと同じ11列で出力します。配送方法列には上で選んだ業者が入るので、佐川はここから伝票を作成してください。'
 };
 function updateFmtNote(){
