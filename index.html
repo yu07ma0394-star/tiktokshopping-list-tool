@@ -1164,6 +1164,11 @@ function render(){
    一覧の「発送先」と同じ groupKey（郵便番号＋住所）で束ねる。
    品名は各明細の fmtContent を「・」でつなぐ。電話番号・氏名は最初に見つかったもの、
    お客様管理番号は先頭の注文番号を使う（別注文が混ざるときは警告で知らせる）。 */
+// 送り状CSVの並び順：SKU順（同じSKUの中は元の順）。まとめた行は、中のいちばん若いSKUで並べる
+function skuCmp(a, b){ return String(a||'').localeCompare(String(b||''), 'ja', {numeric:true, sensitivity:'base'}); }
+function sortBySku(rows){
+  return rows.map((r,i)=>({r,i})).sort((x,y)=> skuCmp(x.r._sku!=null?x.r._sku:x.r.sku, y.r._sku!=null?y.r._sku:y.r.sku) || x.i-y.i).map(o=>o.r);
+}
 function mergeByDest(recs){
   const out=[], map={}, info=[];
   recs.forEach(r=>{
@@ -1173,7 +1178,9 @@ function mergeByDest(recs){
   });
   const rows = out.map(({base, items})=>{
     if(items.length===1) return base;
+    items = items.slice().sort((a,b)=>skuCmp(a.sku,b.sku));
     const m = Object.assign({}, base);
+    m._sku = items[0].sku || '';
     m._content = items.map(x=>fmtContent(x)).filter(Boolean).join('・');
     m.qty = String(items.reduce((t,x)=>t+(parseInt(x.qty)||1),0));
     if(!fmtTel(m.tel)){ const t=items.find(x=>fmtTel(x.tel)); if(t) m.tel=t.tel; }
@@ -1337,7 +1344,8 @@ function packCount(r){
 function stripPack(name){
   return String(name)
     .replace(new RegExp('(' + PACK_UNIT + ')\\s*[×x✕]\\s*\\d{1,2}(?![0-9])','g'), '$1')
-    .replace(/\d{1,2}\s*(?:本|個|袋|枚|パック)\s*セット/g, '')
+    .replace(/(?<![0-9])\d{1,2}\s*(?:本|個|袋|枚|パック)\s*(?:セット|set|SET|Set|入り|入)?(?![0-9A-Za-z])/g, '')
+    .replace(/[（(]\s*[)）]/g, '')
     .replace(/[\s　]+/g,' ').trim();
 }
 function fmtContent(r){
@@ -1811,7 +1819,7 @@ function exportFmt(){
   const skipped = currentRecs.length - picked.length;
   const doMerge = !$('mergeDest') || $('mergeDest').checked;
   const mergedInfo = doMerge ? mergeByDest(picked) : {rows: picked, info: []};
-  const target  = mergedInfo.rows;
+  const target  = sortBySku(mergedInfo.rows);   // SKU順で出力
   if(!target.length){
     showWarn('<b>出力対象が選ばれていません</b>一覧の左端のチェックボックスで出力したい宛先を選んでください。', false);
     return;
