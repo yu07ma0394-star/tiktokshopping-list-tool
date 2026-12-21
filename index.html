@@ -1411,6 +1411,16 @@ function packAddress(r, maxLen, maxLines){
   while(rest.length > 0 && lines.length < LINES){
     lines.push(rest.slice(0, maxLen)); rest = rest.slice(maxLen);
   }
+  if(rest){
+    // 切れてしまうときは、欄の空きを詰めて頭から順に流し込む（切り捨てより優先）
+    let all = [a1 + a2, a3].filter(Boolean).join(' ');
+    const flow = [];
+    while(all.length > 0 && flow.length < LINES){ flow.push(all.slice(0, maxLen)); all = all.slice(maxLen); }
+    if(flow.length && (!all || all.length < rest.length)){
+      while(flow.length < LINES) flow.push('');
+      return {lines: flow, overflow: all ? [all] : []};
+    }
+  }
   const overflow = rest ? [rest] : [];
   while(lines.length < LINES) lines.push('');
   return {lines: lines.slice(0, LINES), overflow};
@@ -1643,7 +1653,43 @@ const YAMATO_HEADER = [
 ];
 const YM_COL = Object.fromEntries(YAMATO_HEADER.map((c,i)=>[c,i]).filter(([c])=>c!=='予備'));
 // 上限（半角換算のバイト数）
-const YM_LEN = { addr: 64, bldg: 32, name: 32, item: 50, mng: 50 };
+const YM_LEN = { addr: 64, bldg: 32, name: 32, item: 50, mng: 50, co: 50 };
+/* 住所を「お届け先住所（全角32）」「アパートマンション名（全角16）」「会社・部門１（全角25）」に切らずに振り分ける。
+   建物名が16文字を超えても、住所欄に空きがあれば建物名の前半を住所欄へ回し、
+   空白や部屋番号の手前で区切って、部屋番号が途中で切れないようにする。 */
+function ymSplitAddr(a1, a2, a3){
+  const AW = YM_LEN.addr, BW = YM_LEN.bldg, CW = YM_LEN.co, W = ymWidth;
+  const head0 = (a1 + a2).trim(), t = String(a3||'').trim();
+  if(W(head0) <= AW && W(t) <= BW) return {addr: head0, bldg: t, co: '', rest: ''};
+  const join = (h, x) => x ? (h ? h + ' ' + x : x) : h;
+  if(W(head0) <= AW && t){
+    // 区切りの候補：空白の位置／数字（部屋番号など）の始まり／「棟」「館」の直後
+    const cands = [];
+    for(let i = 1; i < t.length; i++){
+      const p = t[i-1], c = t[i];
+      if(/[\s　]/.test(c)) cands.push(i);
+      else if(/[0-9０-９]/.test(c) && !/[0-9０-９\-－‐ー]/.test(p)) cands.push(i);
+      else if(/[棟館]/.test(p)) cands.push(i);
+    }
+    // 建物欄になるべく多く残す（＝いちばん手前で区切れる所）
+    for(const i of cands){
+      const h = join(head0, t.slice(0, i).trim()), tl = t.slice(i).trim();
+      if(W(h) <= AW && W(tl) <= BW) return {addr: h, bldg: tl, co: '', rest: ''};
+    }
+    if(W(join(head0, t)) <= AW) return {addr: join(head0, t), bldg: '', co: '', rest: ''};
+    const [h, r] = ymCut(join(head0, t), AW);
+    if(W(r) <= BW) return {addr: h, bldg: r, co: '', rest: ''};
+  }
+  // 住所だけで入りきらない／上で収まらない：住所欄→建物欄→会社・部門１の順に詰める
+  let [addr, addrRest] = ymCut(head0, AW);
+  if(addrRest){
+    const sp = Math.max(addr.lastIndexOf(' '), addr.lastIndexOf('　'));
+    if(sp > 4){ addrRest = addr.slice(sp+1) + addrRest; addr = addr.slice(0, sp); }
+  }
+  const [bldg, bRest] = ymCut([addrRest, t].filter(Boolean).join(' '), BW);
+  const [co, rest] = ymCut(bRest.trim(), CW);
+  return {addr, bldg, co, rest};
+}
 const YM_KIND_NAME = {'0':'宅急便（発払い）','A':'ネコポス'};   // 使うのはこの2種類だけ
 const YM_FIELDS = ['ymBill','ymBillCls','ymFare','ymFromName','ymFromTel','ymFromZip','ymFromAddr','ymFromBldg','ymKind'];
 const YM_STORE = 'okurijo_yamato_v1';
@@ -1720,13 +1766,8 @@ function buildYamatoRows(recs, st){
     const a1 = String(r.addr1 || r.addr || '').trim();
     const a2 = String(r.addr2 || '').trim();
     const a3 = String(r.addr3 || '').trim();
-    let [addr, addrRest] = ymCut(a1 + a2, YM_LEN.addr);
-    // 入りきらないときは、途中の空白（町名・番地と建物名の区切り）で分けて残りを建物欄へ回す
-    if(addrRest){
-      const sp = Math.max(addr.lastIndexOf(' '), addr.lastIndexOf('　'));
-      if(sp > 4){ addrRest = addr.slice(sp+1) + addrRest; addr = addr.slice(0, sp); }
-    }
-    const [bldg, bldgRest] = ymCut([addrRest, a3].filter(Boolean).join(' '), YM_LEN.bldg);
+    const ya = ymSplitAddr(a1, a2, a3);
+    const addr = ya.addr, bldg = ya.bldg, bldgRest = ya.rest;
     const [name] = ymCut(name0, YM_LEN.name);
     const [item, itemRest] = ymCut(item0, YM_LEN.item);
     const [item2, item2Rest] = ymCut(itemRest || '', YM_LEN.item);
@@ -1737,7 +1778,8 @@ function buildYamatoRows(recs, st){
     if(tel.length > 15) warns.push(`${who}：電話番号が15桁を超えています（${tel}）`);
     if(ymWidth(name0) > YM_LEN.name) warns.push(`${who}：お届け先名が全角16文字を超えるため切り詰めました（${name0} → ${name}）`);
     if(item2Rest) warns.push(`${who}：品名が品名１・品名２（各全角25文字）に収まらず末尾を切り捨てました（${item2Rest}）`);
-    if(bldgRest) warns.push(`${who}：住所が「お届け先住所（全角32文字）」と「アパートマンション名（全角16文字）」に収まらず末尾を切り捨てました（${bldgRest}）`);
+    if(ya.co) warns.push(`${who}：住所が長いため、入りきらない部分（${ya.co}）を「お届け先会社・部門１」に入れました`);
+    if(bldgRest) warns.push(`${who}：住所が「お届け先住所」「アパートマンション名」「会社・部門１」に収まらず末尾を切り捨てました（${bldgRest}）。B2クラウドで直してください`);
     if(!/^(東京都|北海道|(?:京都|大阪)府|.{2,3}県)/.test(a1)) warns.push(`${who}：住所が都道府県から始まっていません（${a1}）。一覧で住所を直してください`);
 
     const row = new Array(YAMATO_HEADER.length).fill('');
@@ -1749,6 +1791,7 @@ function buildYamatoRows(recs, st){
     set('お届け先郵便番号', zip);
     set('お届け先住所', addr);
     set('お届け先アパートマンション名', bldg);
+    if(ya.co) set('お届け先会社・部門１', ya.co);
     set('お届け先名', name);
     set('敬称', '様');
     set('ご依頼主電話番号', st.fromTel);
