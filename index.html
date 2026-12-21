@@ -133,6 +133,15 @@
   .ordtbl td.num,.ordtbl th.num{text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap;}
   .ordtbl td,.ordtbl th{white-space:nowrap;} .ordtbl td.addr{white-space:normal; min-width:180px;}
   .ordtbl tr.hl td{background:#fff3cd;}
+  .ordtbl td.addr.roomng{background:#fdecea !important; box-shadow:inset 3px 0 0 #d9534f;}
+  .roomtag{display:inline-block; margin-left:6px; padding:0 6px; border-radius:9px; background:#d9534f; color:#fff; font-size:10px; font-weight:bold; cursor:help;}
+  .roomed{display:flex; gap:4px; margin-top:3px; align-items:center;}
+  .roomed input{flex:1; min-width:110px; font-size:11px; padding:2px 4px; border:1px solid #e0a0a0; border-radius:5px; background:#fff;}
+  .roomed input.man{border-color:#f0c36d; background:#fffaf0;}
+  .roomed button,.roompen{font-size:10px; padding:1px 7px; border-radius:10px; border:1px solid var(--line); background:#fff; color:#555; cursor:pointer; white-space:nowrap;}
+  .roompen{margin-left:6px; border:none; color:#999; padding:0 3px;}
+  .roompen:hover,.roomed button:hover{color:var(--blue); border-color:var(--blue);}
+  .roomok{margin-left:6px; font-size:10px; color:#3a8a4f;}
   .ordtbl tr.unpicked td{color:#aaa; background:#f6f6f6;}
   .ordtbl tr.secrow td{background:#e8eef5; font-weight:bold; font-size:13px; border-top:2px solid #8aa9c8; padding:6px 8px;}
   .ordtbl tr.secrow td span{font-weight:normal; color:#555; margin-left:12px; font-size:12px;}
@@ -407,7 +416,7 @@ $('genBtn').addEventListener('click', render);
 $('printBtn').addEventListener('click', ()=>window.print());
 $('fmtBtn').addEventListener('click', exportFmt);
 $('clearBtn').addEventListener('click', ()=>{
-  filesData=[]; currentRecs=[]; currentGroups=[]; pickMap={}; telManual={}; nameManual={}; packManual={}; telFilled=0; merged=0; renderFileList(); document.body.classList.remove('ordview');  // テンプレートは残す $('output').style.display='none';
+  filesData=[]; currentRecs=[]; currentGroups=[]; pickMap={}; telManual={}; nameManual={}; addrManual={}; roomOk={}; packManual={}; telFilled=0; merged=0; renderFileList(); document.body.classList.remove('ordview');  // テンプレートは残す $('output').style.display='none';
   $('emptyMsg').style.display='block'; $('emptyMsg').textContent='ファイルを読み込むとここに一覧が表示されます。';
   $('genBtn').disabled=true; $('printBtn').disabled=true; $('fmtBtn').disabled=true;
   fileInput.value='';
@@ -1036,6 +1045,8 @@ function fmtZip(z, hyphen){
 let pickMap = {};
 let telManual = {};   // 一覧で手入力した電話番号
 let nameManual = {};  // 一覧で修正した宛名
+let addrManual = {};  // 一覧で入れ直した建物名・部屋番号（key＝元の宛先キー）
+let roomOk = {};      // 「部屋番号なしでOK」にした宛先
 let packManual = {};  // 一覧で修正した梱包数
 let setsCount = 0;    // 注文数と梱包数が違う明細の数（セット品など）
 let guessCount = 0;   // 入り数を商品名から推定した明細の数（要確認）
@@ -1044,7 +1055,7 @@ let merged = 0;       // 別ファイルの同一注文を統合した件数
 let currentGroups = [];
 
 // 宛先の識別キー。宛名は編集できるようにするため、郵便番号＋住所で識別する
-function groupKey(r){ return r.zip+'|'+r.addr; }
+function groupKey(r){ return r._gk || (r.zip+'|'+r.addr); }
 
 // この宛先が出力対象か（初期値はチェックON）
 function isPicked(r){ const k=groupKey(r); return pickMap[k] !== false; }
@@ -1115,6 +1126,19 @@ function render(){
   recs.forEach(r=>{ const t = fmtTel(r.tel); if(t && !telByOrder[r.order]) telByOrder[r.order] = r.tel; });
   recs.forEach(r=>{
     if(!fmtTel(r.tel) && telByOrder[r.order]){ r.tel = telByOrder[r.order]; r.telFrom='report'; telFilled++; }
+  });
+
+  // 宛先キーは読み込んだときの住所で固定する（住所を手で直してもチェック・電話番号が外れないように）
+  recs.forEach(r=>{
+    r._gk = r.zip+'|'+r.addr;
+    r._addr3_0 = String(r.addr3||'');
+    if(r._gk in addrManual){
+      const v = addrManual[r._gk];
+      r.addr3 = v;
+      const base = (String(r.addr1||'') + String(r.addr2||'')).trim();
+      if(base) r.addr = [base, v].filter(Boolean).join(' ');
+      r.addrFrom = 'manual';
+    }
   });
 
   // 一覧で手入力された電話番号・宛名を最優先で反映
@@ -1818,6 +1842,17 @@ function exportFmt(){
   // チェックの入った宛先だけを出力対象にする
   const picked  = currentRecs.filter(isPicked);
   const skipped = currentRecs.length - picked.length;
+  // 部屋番号の要確認が残っていたら念押しする
+  const roomNg = currentGroups.filter(gp=>pickMap[gp.key]!==false && roomIssue(gp.items[0]));
+  if(roomNg.length){
+    const ex = roomNg.slice(0,5).map(gp=>'・' + (gp.items[0].name||gp.items[0].order) + '：' + roomIssue(gp.items[0])).join('\n');
+    if(!confirm(`部屋番号の確認が ${roomNg.length} 件残っています。\n\n${ex}${roomNg.length>5?'\n…ほか '+(roomNg.length-5)+' 件':''}\n\nこのまま送り状CSVを出力しますか？\n（「キャンセル」で要確認の注文だけを表示します）`)){
+      $('fltProd').value = ROOM_FLT; renderList();
+      const t = $('listTable'); if(t) t.scrollIntoView({behavior:'smooth', block:'start'});
+      return;
+    }
+  }
+  roomSave(picked);
   const doMerge = !$('mergeDest') || $('mergeDest').checked;
   const mergedInfo = doMerge ? mergeByDest(picked) : {rows: picked, info: []};
   const rank = screenRank();
@@ -1969,6 +2004,13 @@ function syncChkAll(){
 }
 
 // 選択件数を表示
+document.addEventListener('click', e=>{
+  if(!e.target.closest || !e.target.closest('.roombadge')) return;
+  const sel = $('fltProd');
+  if(![...sel.options].some(op=>op.value===ROOM_FLT)) return;
+  sel.value = ROOM_FLT; renderList();
+  const t = $('listTable'); if(t) t.scrollIntoView({behavior:'smooth', block:'start'});
+});
 function updateCounts(){
   const el = $('counts');
   if(!el) return;
@@ -1976,9 +2018,11 @@ function updateCounts(){
   const on = currentGroups.filter(gp=>pickMap[gp.key]!==false).length;
   const off = currentGroups.length - on;
   const noTel = currentGroups.filter(gp=>!gp.items.some(r=>fmtTel(r.tel))).length;
+  const nRoom = currentGroups.filter(gp=>pickMap[gp.key]!==false && roomIssue(gp.items[0])).length;
   el.innerHTML = `<span class="badge cp">選択中 <b>${on}</b> 件</span>`+
                  (off ? `<span class="badge x">未選択 <b>${off}</b> 件</span>` : '')+
                  (telFilled ? `<span class="badge sg">電話番号を補完 <b>${telFilled}</b> 件</span>` : '')+
+                 (nRoom ? `<span class="badge ng roombadge" style="cursor:pointer" title="クリックで要確認だけ表示">部屋番号 要確認 <b>${nRoom}</b> 件</span>` : '')+
                  (noTel ? `<span class="badge ng">電話番号なし <b>${noTel}</b> 件</span>` : '')+
                  (setsCount ? `<span class="badge sg">注文数≠梱包数 <b>${setsCount}</b> 件</span>` : '')+
                  (guessCount ? `<span class="badge ng">入り数を推定 <b>${guessCount}</b> 件（要確認）</span>` : '');
@@ -2074,6 +2118,73 @@ function shopName(recs){
 const SRC_DOC = {'Amazon':'Amazon 出荷用納品書PDF', 'TikTok':'TikTok Shop 注文一覧', 'Qoo10':'Qoo10 注文一覧'};
 const MULTI = '\u0002複数';
 // 注文ごとにまとめ、商品ごとの区分に分ける（1件に別の商品が2つ以上なら「複数商品」）
+/* ===== 部屋番号抜けのチェック =====
+   建物名らしき文字があるのに部屋番号の数字が無い宛先を「要確認」にする。
+   前に部屋番号付きで送った住所（このブラウザに、住所そのものではなく照合用の符号だけを保存）も見る。 */
+const ROOM_STORE = 'shiplist:roomHist';
+let roomHist = {};
+try{ roomHist = JSON.parse(localStorage.getItem(ROOM_STORE)||'{}') || {}; }catch(e){ roomHist = {}; }
+const ROOM_EXCLUDE = /(様方|方$|株式会社|有限会社|合同会社|\(株\)|\(有\)|会社|事務所|営業所|支店|本店|店$|店舗|病院|医院|クリニック|薬局|学校|大学|幼稚園|保育園|役場|役所|郵便局|局留|工場|倉庫|センター|寺|神社|教会|農園|牧場|一戸建|戸建)/;
+function roomNorm(s){
+  let t = String(s||''); try{ t = t.normalize('NFKC'); }catch(e){}
+  return t.replace(/[\s　]/g,'').replace(/[‐‑‒–—―−ーｰ－]/g,'-').replace(/丁目|番地|番|号(?!室|棟|館)/g,'-').replace(/-+/g,'-').replace(/-$/,'');
+}
+function roomHash(s){ let h = 0x811c9dc5; for(let i=0;i<s.length;i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(36); }
+// 住所を「番地まで（head）」と「建物名・部屋番号（bldg）」に分ける
+function roomParts(r){
+  let a1 = String(r.addr1||''), a2 = String(r.addr2||''), a3 = String(r.addr3||'');
+  if(!a1 && !a2 && !a3){ const sp = splitJpAddress(r.addr); a1 = sp.addr1; a2 = sp.addr2; a3 = sp.addr3; }
+  const t = (a2 + ' ' + a3).replace(/[　\s]+/g,' ').trim();
+  const i = t.search(/[0-9０-９]/);
+  if(i < 0) return {head: a1 + a2, bldg: a3.trim()};
+  const rest = t.slice(i);
+  const m = rest.match(/^[0-9０-９\-－ー‐−–の丁目番地号\s]*/);
+  let n = m ? m[0].length : 0;
+  // 北海道の「北1条西2-3」、岩手の「1地割」のように番地の途中に漢字が挟まる住所
+  for(let k=0;k<3;k++){
+    const x = rest.slice(n).match(/^\s*(?:条|線|地割)[東西南北]?(?=[0-9０-９])/);
+    if(!x) break;
+    n += x[0].length;
+    const y = rest.slice(n).match(/^[0-9０-９\-－ー‐−–の丁目番地号\s]*/);
+    n += y ? y[0].length : 0;
+  }
+  return {head: a1 + t.slice(0, i) + rest.slice(0, n).trim(), bldg: rest.slice(n).trim()};
+}
+function roomHistKey(r){
+  const zip = String(r.zip||'').replace(/[^0-9]/g,'');
+  return zip ? roomHash(zip + '|' + roomNorm(roomParts(r).head)) : '';
+}
+function roomBldg(r){ return roomParts(r).bldg; }
+function roomHasNumber(b){ return /[0-9０-９]|号室|[A-Za-zＡ-Ｚａ-ｚ]\s*室/.test(b); }   // 「A号室」のような英字の部屋番号も部屋番号とみなす
+// 理由の文字列を返す（問題なしなら ''）
+function roomIssue(r){
+  const gk = groupKey(r);
+  if(roomOk[gk] || r.addrFrom === 'manual') return '';
+  const b = roomBldg(r);
+  if(b && !ROOM_EXCLUDE.test(b)){
+    if(!roomHasNumber(b)) return '建物名「' + b + '」の後に部屋番号がありません';
+    const rest = b.replace(/[0-9０-９A-Za-zＡ-Ｚａ-ｚ一二三四五六七八九十]+\s*(号棟|棟|番館|号館|館|街区)/g, '').replace(/第\s*[0-9０-９]+/g, '');
+    if(!roomHasNumber(rest)) return '棟の番号だけで部屋番号がありません（' + b + '）';
+  }
+  if(!b || !roomHasNumber(b)){
+    const k = roomHistKey(r);
+    if(k && roomHist[k]) return '前に部屋番号付きで送った住所です';
+  }
+  return '';
+}
+function roomSave(recs){
+  let n = 0;
+  recs.forEach(r=>{
+    const b = roomBldg(r);
+    if(b && roomHasNumber(b)){ const k = roomHistKey(r); if(k){ roomHist[k] = Date.now(); n++; } }
+  });
+  if(!n) return;
+  const ks = Object.keys(roomHist);
+  if(ks.length > 5000) ks.sort((a,b)=>roomHist[a]-roomHist[b]).slice(0, ks.length-5000).forEach(k=>delete roomHist[k]);
+  try{ localStorage.setItem(ROOM_STORE, JSON.stringify(roomHist)); }catch(e){}
+}
+const ROOM_FLT = '\u0002room';
+
 function orderList(recs){
   const orders = [], om = {};
   recs.forEach(r=>{ if(!om[r.order]){ om[r.order] = {order:r.order, items:[]}; orders.push(om[r.order]); } om[r.order].items.push(r); });
@@ -2083,6 +2194,7 @@ function orderList(recs){
     o.hl = ps.length > 1 || o.items.length > 1 || o.items.some(r=>(parseInt(r.qty)||1) > 1);
     o.gk = groupKey(o.items[0]);
     o.minSku = o.items.map(r=>r.sku||'').sort(skuCmp)[0] || '';
+    o.room = roomIssue(o.items[0]);
   });
   // 画面・印刷・送り状CSVの共通の並び：SKU順（同じSKUは読み込み順）
   return orders.map((o,i)=>({o,i})).sort((a,b)=>skuCmp(a.o.minSku,b.o.minSku) || a.i-b.i).map(x=>x.o);
@@ -2098,7 +2210,8 @@ function secLabel(k){ return k===MULTI ? '複数商品の注文' : k; }
 function filterOrders(orders){
   const f = $('fltProd').value, q = $('fltText').value.trim().toLowerCase();
   return orders.filter(o=>{
-    if(f && o.sec !== f) return false;
+    if(f === ROOM_FLT){ if(!o.room) return false; }
+    else if(f && o.sec !== f) return false;
     if(q){
       const r = o.items[0];
       const hay = [r.name, r.order, r.zip, r.addr, ...o.items.map(x=>(x.product||'')+' '+(x.sku||''))].join(' ').toLowerCase();
@@ -2123,7 +2236,9 @@ function renderList(){
   const cnt = {}; all.forEach(o=>{ cnt[o.sec] = (cnt[o.sec]||0) + 1; });
   sel.innerHTML = '<option value="">すべての商品（' + all.length + '件）</option>' +
     secs.map(k=>`<option value="${esc(k)}">${esc(secLabel(k))}（${cnt[k]}件）</option>`).join('');
-  sel.value = secs.includes(cur) ? cur : '';
+  const nRoom = all.filter(o=>o.room && pickMap[o.gk] !== false).length;
+  if(nRoom || cur === ROOM_FLT) sel.innerHTML += `<option value="${ROOM_FLT}">⚠ 部屋番号の要確認だけ（${nRoom}件）</option>`;
+  sel.value = (secs.includes(cur) || (cur === ROOM_FLT)) ? cur : '';
 
   const vis = filterOrders(all);
   const on = vis.filter(o=>pickMap[o.gk] !== false);
@@ -2155,6 +2270,37 @@ function renderList(){
     ca.indeterminate = n > 0 && n < vis.length;
     ca.addEventListener('change', e=>setPickVisible(e.target.checked));
   }
+  const roomRerender = ()=>{ const y = window.scrollY; render(); window.scrollTo(0, y); };
+  $('listTable').querySelectorAll('.roombox').forEach(box=>{
+    box.addEventListener('change', e=>{
+      const key = e.target.dataset.key, v = e.target.value.replace(/[\s　]+/g,' ').trim();
+      if(v === e.target.dataset.orig) delete addrManual[key]; else addrManual[key] = v;
+      roomRerender();
+    });
+    box.addEventListener('keydown', e=>{ if(e.key === 'Enter') e.target.blur(); });
+  });
+  $('listTable').querySelectorAll('.roomokbtn').forEach(btn=>{
+    btn.addEventListener('click', e=>{ roomOk[e.target.dataset.key] = true; renderListKeepScroll(); });
+  });
+  $('listTable').querySelectorAll('.roomundo').forEach(btn=>{
+    btn.addEventListener('click', e=>{ const k = e.target.dataset.key; delete roomOk[k]; delete addrManual[k]; roomRerender(); });
+  });
+  $('listTable').querySelectorAll('.roompen').forEach(btn=>{
+    btn.addEventListener('click', e=>{
+      const td = e.target.closest('td'), k = e.target.dataset.key;
+      const r = currentRecs.find(x=>groupKey(x)===k); if(!r) return;
+      e.target.remove();
+      td.insertAdjacentHTML('beforeend', roomEditHTML(r, false));
+      const inp = td.querySelector('.roombox');
+      inp.addEventListener('change', ev=>{
+        const v = ev.target.value.replace(/[\s　]+/g,' ').trim();
+        if(v === ev.target.dataset.orig) delete addrManual[k]; else addrManual[k] = v;
+        roomRerender();
+      });
+      inp.addEventListener('keydown', ev=>{ if(ev.key === 'Enter') ev.target.blur(); });
+      inp.focus();
+    });
+  });
   $('listTable').querySelectorAll('.telbox').forEach(box=>{
     box.addEventListener('change', e=>{
       const key = e.target.dataset.key, v = e.target.value.trim();
@@ -2190,7 +2336,7 @@ function ordHeadHTML(recs){
   const srcTxt = Object.keys(bySrc).map(s=>`${SRC_DOC[s]||s||'読込ファイル'} ${bySrc[s]}ファイル`).join('・');
   if(srcTxt) parts.push(srcTxt + 'より');
   const f = $('fltProd').value;
-  parts.push(`${f ? esc(secLabel(f)) + ' ' : ''}全${orders}件（黄色＝数量2以上・複数商品の注文）`);
+  parts.push(`${f ? esc(f === ROOM_FLT ? '部屋番号の要確認' : secLabel(f)) + ' ' : ''}全${orders}件（黄色＝数量2以上・複数商品の注文）`);
   const shop = shopName(currentRecs);
   return `<h1>${shop ? esc(shop) + ' ' : ''}注文者・注文商品一覧</h1><div class="ordsub">${parts.join('　／　')}</div>`;
 }
@@ -2216,6 +2362,23 @@ function prodSummaryHTML(recs){
   const tOrders = new Set(recs.map(r=>r.order)).size;
   h += `<tr class="tot"><td>合計</td><td></td><td class="num">${tOrders}</td><td class="num">${tq}</td><td class="num">${yen(ta,anyPrice)}</td></tr>`;
   return h + '</tbody></table>';
+}
+function roomEditHTML(r, issue){
+  const gk = groupKey(r), man = r.addrFrom === 'manual';
+  return `<div class="roomed noprint"><input type="text" class="roombox${man?' man':''}" data-key="${esc(gk)}" data-orig="${esc(r._addr3_0||'')}" value="${esc(r.addr3||'')}" placeholder="建物名・部屋番号（例：サンハイツ 101）" title="建物名・部屋番号の欄です。書き足すと送り状CSVに反映されます">`+
+    (issue ? `<button type="button" class="roomokbtn" data-key="${esc(gk)}" title="戸建てなど、部屋番号が無くて正しい住所のとき">部屋番号なしでOK</button>` : '')+
+    (man ? `<button type="button" class="roomundo" data-key="${esc(gk)}" title="読み込んだときの住所に戻す">元に戻す</button>` : '')+
+    '</div>';
+}
+function addrCellHTML(r, addr, o){
+  const gk = groupKey(r);
+  if(o.room){
+    return `<td class="addr roomng">${esc(addr)}<span class="roomtag noprint" title="${esc(o.room)}">部屋番号？</span>`+
+      `<div class="noprint" style="font-size:10px;color:#a3302b;">${esc(o.room)}</div>${roomEditHTML(r, true)}</td>`;
+  }
+  if(r.addrFrom === 'manual') return `<td class="addr">${esc(addr)}<span class="roomok noprint">✔ 手で修正</span>${roomEditHTML(r, false)}</td>`;
+  const ok = roomOk[gk] ? `<span class="roomok noprint">✔ 部屋番号なしでOK<button type="button" class="roompen roomundo" data-key="${esc(gk)}">取消</button></span>` : '';
+  return `<td class="addr">${esc(addr)}${ok}<button type="button" class="roompen noprint" data-key="${esc(gk)}" title="建物名・部屋番号を書き足す">✎</button></td>`;
 }
 function orderTableHTML(vis, secs){
   const COLS = 13;
@@ -2244,7 +2407,7 @@ function orderTableHTML(vis, secs){
           (first ? `<td class="chk" rowspan="${o.items.length}"><input type="checkbox" class="pickbox" data-key="${esc(o.gk)}"${on?' checked':''}></td>` : '')+
           `<td class="num">${first&&on?no:''}</td><td>${first?esc(r.orderDate||''):''}</td><td>${first?esc(r.order):''}</td>`+
           `<td>${first?esc(r.name||''):''}</td><td>${first?esc(fmtZipHyphen(r.zip||'')):''}</td><td>${first?esc(pref):''}</td>`+
-          `<td class="addr">${first?esc(addr):''}</td><td>${esc(r.product||'')}</td><td>${esc(r.sku||'')}</td>`+
+          (first ? addrCellHTML(r, addr, o) : '<td class="addr"></td>') + `<td>${esc(r.product||'')}</td><td>${esc(r.sku||'')}</td>`+
           `<td class="num">${esc(r.qty)}</td><td class="num">${sub}</td>`+
           (first ? `<td class="tel noprint ${tel?(r.telFrom==='manual'?'tel-man':''):'tel-none'}" rowspan="${o.items.length}">`+
                    `<input type="text" class="telbox" data-key="${esc(o.gk)}" value="${esc(tel)}" placeholder="未取得"></td>` : '')+
