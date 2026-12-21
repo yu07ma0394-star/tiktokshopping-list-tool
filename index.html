@@ -277,6 +277,9 @@
           <label id="descWrap" style="display:none;">
             <input type="checkbox" id="incDesc"> 先頭の説明行を含める
           </label>
+          <label title="同じ宛先（郵便番号＋住所）への注文・明細を送り状1枚にまとめ、品名を「・」でつなぎます">
+            <input type="checkbox" id="mergeDest" checked> 同じ宛先は送り状1枚にまとめる
+          </label>
           <button class="act" id="fmtBtn" disabled>📄 送り状FMT作成（CSV）</button>
         </div>
         <div class="bulkrow">
@@ -1157,6 +1160,31 @@ function render(){
   $('fmtBtn').disabled=false;
 }
 
+/* ===== 同じ宛先の明細を送り状1枚にまとめる =====
+   一覧の「発送先」と同じ groupKey（郵便番号＋住所）で束ねる。
+   品名は各明細の fmtContent を「・」でつなぐ。電話番号・氏名は最初に見つかったもの、
+   お客様管理番号は先頭の注文番号を使う（別注文が混ざるときは警告で知らせる）。 */
+function mergeByDest(recs){
+  const out=[], map={}, info=[];
+  recs.forEach(r=>{
+    const k=groupKey(r);
+    if(!(k in map)){ map[k]=out.length; out.push({base:r, items:[]}); }
+    out[map[k]].items.push(r);
+  });
+  const rows = out.map(({base, items})=>{
+    if(items.length===1) return base;
+    const m = Object.assign({}, base);
+    m._content = items.map(x=>fmtContent(x)).filter(Boolean).join('・');
+    m.qty = String(items.reduce((t,x)=>t+(parseInt(x.qty)||1),0));
+    if(!fmtTel(m.tel)){ const t=items.find(x=>fmtTel(x.tel)); if(t) m.tel=t.tel; }
+    if(!String(m.name||'').trim()){ const t=items.find(x=>String(x.name||'').trim()); if(t) m.name=t.name; }
+    const orders=[...new Set(items.map(x=>x.order).filter(Boolean))];
+    info.push(`${(m.name||m.order||'').trim()} 様：${items.length} 明細${orders.length>1?`（注文 ${orders.length} 件）`:''}を送り状1枚にまとめました（品名：${m._content}）`);
+    return m;
+  });
+  return {rows, info};
+}
+
 /* ===== 送り状フォーマット（CSV）出力 ===== */
 
 // --- 汎用テンプレ（スプレッドシート「手入力」シート）の列順 ---
@@ -1313,6 +1341,7 @@ function stripPack(name){
     .replace(/[\s　]+/g,' ').trim();
 }
 function fmtContent(r){
+  if(r._content != null) return r._content;   // 宛先まとめ後の行（品名を結合済み）
   const n = packCount(r);           // 注文数量ではなく、実際に梱包する数
   let base = contentName(r).trim();
   if(packSize(r) > 1) base = stripPack(base) || base;
@@ -1374,7 +1403,7 @@ function buildClickpostRows(recs){
   const dup={}, dupName={};
   recs.forEach(r=>{ const k=groupKey(r); dup[k]=(dup[k]||0)+1; if(!dupName[k]) dupName[k]=r.name||k; });
   Object.keys(dup).filter(k=>dup[k]>1).forEach(k=>{
-    warns.push(`${dupName[k]} 様：同じ宛先で ${dup[k]} 明細あるため送り状も ${dup[k]} 枚になります（1個口にまとめる場合は不要な行を削除してください）`);
+    warns.push(`${dupName[k]} 様：同じ宛先で ${dup[k]} 明細あるため送り状も ${dup[k]} 枚になります（1枚にするには「同じ宛先は送り状1枚にまとめる」にチェックを入れてください）`);
   });
 
   recs.forEach(r=>{
@@ -1521,7 +1550,7 @@ function buildSagawaRows(recs, useTpl){
   const dup={}, dupName={};
   recs.forEach(r=>{ const k=groupKey(r); dup[k]=(dup[k]||0)+1; if(!dupName[k]) dupName[k]=r.name||k; });
   Object.keys(dup).filter(k=>dup[k]>1).forEach(k=>{
-    warns.push(`${dupName[k]} 様：同じ宛先で ${dup[k]} 明細あるため送り状も ${dup[k]} 枚になります（1個口にまとめる場合は不要な行を削除してください）`);
+    warns.push(`${dupName[k]} 様：同じ宛先で ${dup[k]} 明細あるため送り状も ${dup[k]} 枚になります（1枚にするには「同じ宛先は送り状1枚にまとめる」にチェックを入れてください）`);
   });
 
   recs.forEach(r=>{
@@ -1643,7 +1672,7 @@ function buildYamatoRows(recs, st){
   const dup={}, dupName={};
   recs.forEach(r=>{ const k=groupKey(r); dup[k]=(dup[k]||0)+1; if(!dupName[k]) dupName[k]=r.name||k; });
   Object.keys(dup).filter(k=>dup[k]>1).forEach(k=>{
-    warns.push(`${dupName[k]} 様：同じ宛先で ${dup[k]} 明細あるため送り状も ${dup[k]} 枚になります（1個口にまとめる場合は不要な行を削除してください）`);
+    warns.push(`${dupName[k]} 様：同じ宛先で ${dup[k]} 明細あるため送り状も ${dup[k]} 枚になります（1枚にするには「同じ宛先は送り状1枚にまとめる」にチェックを入れてください）`);
   });
 
   recs.forEach(r=>{
@@ -1666,14 +1695,15 @@ function buildYamatoRows(recs, st){
     }
     const [bldg, bldgRest] = ymCut([addrRest, a3].filter(Boolean).join(' '), YM_LEN.bldg);
     const [name] = ymCut(name0, YM_LEN.name);
-    const [item] = ymCut(item0, YM_LEN.item);
+    const [item, itemRest] = ymCut(item0, YM_LEN.item);
+    const [item2, item2Rest] = ymCut(itemRest || '', YM_LEN.item);
     const mng = String(r.order||'').replace(/[^0-9A-Za-z]/g,'').slice(0, YM_LEN.mng);
 
     if(zip.length!==7) warns.push(`${who}：郵便番号が7桁ではありません（${r.zip||'空欄'}）`);
     if(!name0) warns.push(`${who||r.order}：お届け先名が空欄です`);
     if(tel.length > 15) warns.push(`${who}：電話番号が15桁を超えています（${tel}）`);
     if(ymWidth(name0) > YM_LEN.name) warns.push(`${who}：お届け先名が全角16文字を超えるため切り詰めました（${name0} → ${name}）`);
-    if(ymWidth(item0) > YM_LEN.item) warns.push(`${who}：品名が全角25文字を超えるため切り詰めました（${item0} → ${item}）`);
+    if(item2Rest) warns.push(`${who}：品名が品名１・品名２（各全角25文字）に収まらず末尾を切り捨てました（${item2Rest}）`);
     if(bldgRest) warns.push(`${who}：住所が「お届け先住所（全角32文字）」と「アパートマンション名（全角16文字）」に収まらず末尾を切り捨てました（${bldgRest}）`);
     if(!/^(東京都|北海道|(?:京都|大阪)府|.{2,3}県)/.test(a1)) warns.push(`${who}：住所が都道府県から始まっていません（${a1}）。一覧で住所を直してください`);
 
@@ -1694,6 +1724,7 @@ function buildYamatoRows(recs, st){
     set('ご依頼主アパートマンション', fromBldg);
     set('ご依頼主名', fromName);
     set('品名１', item);
+    if(item2) set('品名２', item2);
     set('請求先顧客コード', st.bill);
     set('請求先分類コード', st.billCls);
     set('運賃管理番号', st.fare);
@@ -1776,8 +1807,11 @@ function exportFmt(){
   const ts = stamp();
 
   // チェックの入った宛先だけを出力対象にする
-  const target  = currentRecs.filter(isPicked);
-  const skipped = currentRecs.length - target.length;
+  const picked  = currentRecs.filter(isPicked);
+  const skipped = currentRecs.length - picked.length;
+  const doMerge = !$('mergeDest') || $('mergeDest').checked;
+  const mergedInfo = doMerge ? mergeByDest(picked) : {rows: picked, info: []};
+  const target  = mergedInfo.rows;
   if(!target.length){
     showWarn('<b>出力対象が選ばれていません</b>一覧の左端のチェックボックスで出力したい宛先を選んでください。', false);
     return;
@@ -1801,6 +1835,7 @@ function exportFmt(){
     let html = `<b>クリックポスト用CSVを${chunks.length}ファイル出力しました（${rows.length} 件）</b>`;
     if(chunks.length>1) html += `1ファイル${CP_MAX_ROWS}件までのため分割しています。<br>`;
     if(skipped) html += `チェックの入っていない ${skipped} 件は含んでいません。<br>`;
+    if(mergedInfo.info.length) html += `同じ宛先をまとめた送り状 ${mergedInfo.info.length} 件：<br>・` + mergedInfo.info.map(esc).join('<br>・') + '<br>';
     const amz = target.filter(r=>r.source==='Amazon').length;
     if(amz) html += `Amazon納品書PDFから ${amz} 件を含みます。住所は自動分割のため一覧で分かれ方をご確認ください。<br>`;
     if(warns.length){
@@ -1853,6 +1888,7 @@ function exportFmt(){
       ? 'テンプレート先頭の説明行を含めています。ヘッダー行しか取り込まれない場合はチェックを外してください。<br>'
       : 'テンプレート先頭の説明行は省いています（1行目がヘッダー）。<br>';
     if(skipped) html += `チェックの入っていない ${skipped} 件は含んでいません。<br>`;
+    if(mergedInfo.info.length) html += `同じ宛先をまとめた送り状 ${mergedInfo.info.length} 件：<br>・` + mergedInfo.info.map(esc).join('<br>・') + '<br>';
     if(warns.length){
       html += `要確認 ${warns.length} 件：<br>・` + warns.map(esc).join('<br>・');
       showWarn(html, false);
@@ -1875,6 +1911,7 @@ function exportFmt(){
     html += `B2クラウド「外部データから発行」で取込みパターン「基本レイアウト」を選び、<b>取込開始行を「2」</b>にして取り込んでください（1行目は見出しです）。<br>`;
     html += `基本レイアウト${YAMATO_HEADER.length}列のまま出力しています（${enc==='sjis'?'Shift_JIS':'UTF-8 BOM付き'}）。列の削除・並び替えはしないでください。<br>`;
     if(skipped) html += `チェックの入っていない ${skipped} 件は含んでいません。<br>`;
+    if(mergedInfo.info.length) html += `同じ宛先をまとめた送り状 ${mergedInfo.info.length} 件：<br>・` + mergedInfo.info.map(esc).join('<br>・') + '<br>';
     if(warns.length){
       html += `要確認 ${warns.length} 件：<br>・` + warns.map(esc).join('<br>・');
       showWarn(html, false);
@@ -1893,6 +1930,7 @@ function exportFmt(){
   let html = `<b>手入力シート貼付用CSVを ${rows.length} 件出力しました（配送方法: ${esc(method)}）</b>`;
   html += 'スプレッドシート「手入力」シートの2行目から貼り付けてください。<br>';
   if(skipped) html += `チェックの入っていない ${skipped} 件は含んでいません。<br>`;
+  if(mergedInfo.info.length) html += `同じ宛先をまとめた送り状 ${mergedInfo.info.length} 件：<br>・` + mergedInfo.info.map(esc).join("<br>・") + "<br>";
   if(warns.length){
     html += `要確認 ${warns.length} 件：<br>・` + warns.map(esc).join('<br>・');
     showWarn(html, false);
