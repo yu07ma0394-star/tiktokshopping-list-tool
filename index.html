@@ -1186,6 +1186,7 @@ function mergeByDest(recs){
     if(!fmtTel(m.tel)){ const t=items.find(x=>fmtTel(x.tel)); if(t) m.tel=t.tel; }
     if(!String(m.name||'').trim()){ const t=items.find(x=>String(x.name||'').trim()); if(t) m.name=t.name; }
     const orders=[...new Set(items.map(x=>x.order).filter(Boolean))];
+    m._orders = orders;
     info.push(`${(m.name||m.order||'').trim()} 様：${items.length} 明細${orders.length>1?`（注文 ${orders.length} 件）`:''}を送り状1枚にまとめました（品名：${m._content}）`);
     return m;
   });
@@ -1819,7 +1820,9 @@ function exportFmt(){
   const skipped = currentRecs.length - picked.length;
   const doMerge = !$('mergeDest') || $('mergeDest').checked;
   const mergedInfo = doMerge ? mergeByDest(picked) : {rows: picked, info: []};
-  const target  = sortBySku(mergedInfo.rows);   // SKU順で出力
+  const rank = screenRank();
+  const rk = r => (r._orders || [r.order]).reduce((m,o)=>Math.min(m, o in rank ? rank[o] : 1e9), 1e9);
+  const target  = mergedInfo.rows.map((r,i)=>({r,i})).sort((a,b)=>rk(a.r)-rk(b.r) || a.i-b.i).map(x=>x.r);   // 画面の一覧と同じ順で出力
   if(!target.length){
     showWarn('<b>出力対象が選ばれていません</b>一覧の左端のチェックボックスで出力したい宛先を選んでください。', false);
     return;
@@ -2079,13 +2082,17 @@ function orderList(recs){
     o.sec = ps.length > 1 ? MULTI : ps[0];
     o.hl = ps.length > 1 || o.items.length > 1 || o.items.some(r=>(parseInt(r.qty)||1) > 1);
     o.gk = groupKey(o.items[0]);
+    o.minSku = o.items.map(r=>r.sku||'').sort(skuCmp)[0] || '';
   });
-  return orders;
+  // 画面・印刷・送り状CSVの共通の並び：SKU順（同じSKUは読み込み順）
+  return orders.map((o,i)=>({o,i})).sort((a,b)=>skuCmp(a.o.minSku,b.o.minSku) || a.i-b.i).map(x=>x.o);
 }
 function sectionOrder(orders){
   const n = {};
   orders.forEach(o=>{ n[o.sec] = (n[o.sec]||0) + 1; });
-  return Object.keys(n).sort((a,b)=> (a===MULTI) - (b===MULTI) || n[b]-n[a] || a.localeCompare(b,'ja'));
+  const first = {};
+  orders.forEach(o=>{ if(!(o.sec in first)) first[o.sec] = o.minSku||''; });   // orders はSKU順なので最初＝最小
+  return Object.keys(n).sort((a,b)=> (a===MULTI) - (b===MULTI) || skuCmp(first[a],first[b]) || a.localeCompare(b,'ja'));
 }
 function secLabel(k){ return k===MULTI ? '複数商品の注文' : k; }
 function filterOrders(orders){
@@ -2099,6 +2106,12 @@ function filterOrders(orders){
     }
     return true;
   });
+}
+function screenRank(){
+  const all = orderList(currentRecs), rank = {};
+  let k = 0;
+  sectionOrder(all).forEach(sec=>all.filter(o=>o.sec===sec).forEach(o=>{ if(!(o.order in rank)) rank[o.order] = k++; }));
+  return rank;
 }
 function visibleOrders(){ return filterOrders(orderList(currentRecs)); }
 
